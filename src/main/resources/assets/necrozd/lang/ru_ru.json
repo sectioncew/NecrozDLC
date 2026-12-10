@@ -1,0 +1,12 @@
+{
+  "key.necrozd.open_gui": "Открыть меню NecrozDLC",
+  "category.necrozd": "NecrozDLC",
+  "key.necrozd.open_hud_editor": "Открыть редактор HUD",
+  "module.necrozd.auto_sprint": "Авто-бег",
+  "module.necrozd.keystrokes": "Клавиши движения",
+  "module.necrozd.keystrokes.description": "Показывает состояние клавиш движения.",
+
+    "key.categories.necrozd": "NECROZDLC",
+    "key.necrozd.gui": "Открыть меню модулей"
+  "key.necrozd.hud": "Открыть HUD Studio"
+}
