@@ -4,7 +4,6 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonPrimitive;
 
 public final class BooleanSetting extends Setting {
-
     private final boolean defaultValue;
     private boolean value;
 
@@ -20,9 +19,7 @@ public final class BooleanSetting extends Setting {
     }
 
     public void set(boolean newValue) {
-        if (value == newValue) {
-            return;
-        }
+        if (value == newValue) return;
         value = newValue;
         notifyChanged();
     }
@@ -48,13 +45,9 @@ public final class BooleanSetting extends Setting {
 
     @Override
     public boolean read(JsonElement json) {
-        if (json == null || !json.isJsonPrimitive()) {
-            return false;
-        }
+        if (json == null || !json.isJsonPrimitive()) return false;
         JsonPrimitive primitive = json.getAsJsonPrimitive();
-        if (!primitive.isBoolean()) {
-            return false;
-        }
+        if (!primitive.isBoolean()) return false;
         set(primitive.getAsBoolean());
         return true;
     }

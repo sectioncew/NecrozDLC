@@ -5,9 +5,7 @@ import com.google.gson.JsonPrimitive;
 
 import java.util.Locale;
 
-/** Bounded numeric setting with step snapping and epsilon-safe boundaries. */
 public final class NumberSetting extends Setting {
-
     private static final double EPSILON = 1.0E-9D;
 
     private final double min;
@@ -16,7 +14,6 @@ public final class NumberSetting extends Setting {
     private final double defaultValue;
     private final boolean integer;
     private final String suffix;
-
     private double value;
     private String cachedText;
 
@@ -51,69 +48,41 @@ public final class NumberSetting extends Setting {
     }
 
     private double sanitize(double raw) {
-        if (!Double.isFinite(raw)) {
-            return value;
-        }
+        if (!Double.isFinite(raw)) return value;
         double clamped = Math.max(min, Math.min(max, raw));
         double snapped = min + Math.round((clamped - min) / step) * step;
-        if (Math.abs(snapped - max) <= EPSILON) {
-            snapped = max;
-        }
-        if (Math.abs(snapped - min) <= EPSILON) {
-            snapped = min;
-        }
+        if (Math.abs(snapped - max) <= EPSILON) snapped = max;
+        if (Math.abs(snapped - min) <= EPSILON) snapped = min;
         snapped = Math.max(min, Math.min(max, snapped));
         return integer ? Math.rint(snapped) : Math.round(snapped * 1.0E6D) / 1.0E6D;
     }
 
-    public double get() {
-        return value;
-    }
-
-    public int getInt() {
-        return (int) Math.round(value);
-    }
+    public double get() { return value; }
+    public int getInt() { return (int) Math.round(value); }
 
     public void set(double raw) {
         double sanitized = sanitize(raw);
-        if (Math.abs(sanitized - value) <= EPSILON) {
-            return;
-        }
+        if (Math.abs(sanitized - value) <= EPSILON) return;
         value = sanitized;
         cachedText = null;
         notifyChanged();
     }
 
-    public double getMin() {
-        return min;
-    }
+    public double getMin() { return min; }
+    public double getMax() { return max; }
+    public double getStep() { return step; }
+    public boolean isInteger() { return integer; }
 
-    public double getMax() {
-        return max;
-    }
-
-    public double getStep() {
-        return step;
-    }
-
-    public boolean isInteger() {
-        return integer;
-    }
-
-    /** 0..1 position for sliders. */
     public double getFraction() {
         double span = max - min;
         return span <= EPSILON ? 0.0D : (value - min) / span;
     }
 
     public void setFraction(double fraction) {
-        if (!Double.isFinite(fraction)) {
-            return;
-        }
+        if (!Double.isFinite(fraction)) return;
         set(min + Math.max(0.0D, Math.min(1.0D, fraction)) * (max - min));
     }
 
-    /** Cached: HUD code calls this every frame. */
     public String format() {
         String text = cachedText;
         if (text == null) {
@@ -123,12 +92,8 @@ public final class NumberSetting extends Setting {
                 String raw = String.format(Locale.ROOT, "%.2f", value);
                 if (raw.contains(".")) {
                     int end = raw.length();
-                    while (end > 0 && raw.charAt(end - 1) == '0') {
-                        end--;
-                    }
-                    if (end > 0 && raw.charAt(end - 1) == '.') {
-                        end--;
-                    }
+                    while (end > 0 && raw.charAt(end - 1) == '0') end--;
+                    if (end > 0 && raw.charAt(end - 1) == '.') end--;
                     raw = raw.substring(0, end);
                 }
                 text = raw;
@@ -156,13 +121,9 @@ public final class NumberSetting extends Setting {
 
     @Override
     public boolean read(JsonElement json) {
-        if (json == null || !json.isJsonPrimitive() || !json.getAsJsonPrimitive().isNumber()) {
-            return false;
-        }
+        if (json == null || !json.isJsonPrimitive() || !json.getAsJsonPrimitive().isNumber()) return false;
         double raw = json.getAsDouble();
-        if (!Double.isFinite(raw)) {
-            return false;
-        }
+        if (!Double.isFinite(raw)) return false;
         set(raw);
         return true;
     }

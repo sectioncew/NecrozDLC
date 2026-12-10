@@ -6,12 +6,14 @@ import com.necrozd.client.core.Module;
 import com.necrozd.client.core.ModuleCategory;
 import com.necrozd.client.core.NumberSetting;
 import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.entity.passive.PassiveEntity;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.item.AxeItem;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.SwordItem;
 import net.minecraft.text.Text;
 import net.minecraft.util.Hand;
 
@@ -60,6 +62,16 @@ public final class NeuroAuraModule extends Module {
             "animals", "Target Animals", "Животные",
             "Attack passive mobs.",
             "Атаковать мирных мобов.", false));
+
+    private final BooleanSetting autoWeapon = add(new BooleanSetting(
+            "auto_weapon", "Auto Weapon", "Авто-оружие",
+            "Switch to best weapon automatically.",
+            "Автоматически переключать на лучшее оружие.", true));
+
+    private final BooleanSetting randomDelay = add(new BooleanSetting(
+            "random_delay", "Random Delay", "Случайная задержка",
+            "Add random jitter to attack timing.",
+            "Добавить случайный разброс к таймингу атак.", true));
 
     private final Random random = new Random();
     private long lastAttackTime;
@@ -124,6 +136,10 @@ public final class NeuroAuraModule extends Module {
             return;
         }
 
+        if (autoWeapon.get()) {
+            switchToBestWeapon(client);
+        }
+
         client.interactionManager.attackEntity(client.player, target);
         client.player.swingHand(Hand.MAIN_HAND);
 
@@ -133,8 +149,11 @@ public final class NeuroAuraModule extends Module {
 
     private boolean isAllowedEnvironment() {
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client == null) return false;
-        if (client.isInSingleplayer()) return true;
+
+        if (client.isInSingleplayer()) {
+            return true;
+        }
+
         if (client.getNetworkHandler() != null && client.getNetworkHandler().getServerInfo() != null) {
             String brand = client.getNetworkHandler().getServerInfo().version.getString();
             if (brand != null) {
@@ -143,23 +162,23 @@ public final class NeuroAuraModule extends Module {
                         || lowerBrand.contains("quilt") || lowerBrand.contains("1.");
             }
         }
+
         return false;
     }
 
     private Entity findTarget(MinecraftClient client) {
-        ClientPlayerEntity player = client.player;
-        if (player == null || client.world == null) {
+        if (client.player == null || client.world == null) {
             return null;
         }
         double maxRange = range.get();
 
         List<Entity> entities = new ArrayList<>();
-        for (Entity e : client.world.getEntities()) {
+        for (Entity e : client.world.getOtherEntities(client.player, client.player.getBoundingBox().expand(maxRange))) {
             if (e == null) continue;
-            if (e == player) continue;
+            if (e == client.player) continue;
             if (!(e instanceof LivingEntity)) continue;
             if (!e.isAlive()) continue;
-            if (player.squaredDistanceTo(e) > maxRange * maxRange) continue;
+            if (client.player.squaredDistanceTo(e) > maxRange * maxRange) continue;
             if (!isValidTarget(e)) continue;
             entities.add(e);
         }
@@ -169,14 +188,14 @@ public final class NeuroAuraModule extends Module {
         }
 
         Comparator<Entity> comparator = switch (priority.get()) {
-            case "Distance" -> Comparator.comparingDouble(e -> e.squaredDistanceTo(player));
+            case "Distance" -> Comparator.comparingDouble(e -> e.squaredDistanceTo(client.player));
             case "Health" -> Comparator.comparingDouble(e -> ((LivingEntity) e).getHealth());
             case "Angle" -> Comparator.comparingDouble(e -> {
-                double dx = e.getX() - player.getX();
-                double dz = e.getZ() - player.getZ();
-                return Math.abs(Math.atan2(dz, dx) - Math.toRadians(player.getYaw()));
+                double dx = e.getX() - client.player.getX();
+                double dz = e.getZ() - client.player.getZ();
+                return Math.abs(Math.atan2(dz, dx) - Math.toRadians(client.player.getYaw()));
             });
-            default -> Comparator.comparingDouble(e -> e.squaredDistanceTo(player));
+            default -> Comparator.comparingDouble(e -> e.squaredDistanceTo(client.player));
         };
 
         Entity best = null;
@@ -208,8 +227,40 @@ public final class NeuroAuraModule extends Module {
         actualCps = Math.max(1.0, Math.min(20.0, actualCps));
 
         long baseDelay = (long) (1000.0 / actualCps);
-        long jitter = (long) ((random.nextDouble() * 2 - 1) * 50);
+        long jitter = randomDelay.get() ? (long) ((random.nextDouble() * 2 - 1) * 50) : 0;
 
         return Math.max(50, baseDelay + jitter);
+    }
+
+    private void switchToBestWeapon(MinecraftClient client) {
+        int bestSlot = -1;
+        double bestDamage = 0;
+
+        for (int i = 0; i < 9; i++) {
+            ItemStack stack = client.player.getInventory().getStack(i);
+            if (stack.isEmpty()) continue;
+
+            if (stack.getItem() instanceof SwordItem || stack.getItem() instanceof AxeItem) {
+                double damage = getWeaponDamage(stack);
+                if (damage > bestDamage) {
+                    bestDamage = damage;
+                    bestSlot = i;
+                }
+            }
+        }
+
+        if (bestSlot != -1 && bestSlot != client.player.getInventory().selectedSlot) {
+            client.player.getInventory().selectedSlot = bestSlot;
+        }
+    }
+
+    private double getWeaponDamage(ItemStack stack) {
+        if (stack.getItem() instanceof SwordItem sword) {
+            return sword.getAttackDamage();
+        }
+        if (stack.getItem() instanceof AxeItem) {
+            return 9.0;
+        }
+        return 0;
     }
 }
