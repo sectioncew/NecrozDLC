@@ -1,87 +1,87 @@
 # NECROZDLC
 
-Client-side Fabric mod for Minecraft **1.21.4** (Java 21, Yarn mappings). Distributed as a single Fabric mod JAR — no separate launcher required.
+Чит-клиент для Minecraft **1.21.4** на базе Fabric (Java 21, Yarn mappings). Распространяется одним JAR-файлом мода — отдельный лаунчер не нужен.
 
-**Current version:** `0.7.0`
+**Текущая версия:** `0.7.0`
 
 ---
 
-## Core
+## Ядро
 
-- Ordered module registry with duplicate-ID/name checks and an immutable cached tick snapshot.
-- Central registration of built-in modules before configuration restore.
-- Isolated module ticking and HUD rendering — a failing module is logged and disabled without affecting unrelated modules.
-- Validated `Boolean`, `Number` and `Mode` settings, automatically persisted by the configuration manager.
-- Versioned JSON config with:
-  - size limit,
-  - per-setting validation,
-  - refusal to overwrite malformed/unsupported files,
-  - atomic replacement where supported.
-- UI preferences stored separately from module settings.
-- Lazy-initialized `ClientPreferences` singleton with thread-safe double-checked locking.
+- Упорядоченный реестр модулей с проверкой дубликатов по ID и имени и неизменяемым кэшированным снапшотом тика.
+- Централизованная регистрация встроенных модулей до восстановления конфигурации.
+- Изолированный тик и рендер HUD — упавший модуль логируется и отключается, не ломая остальные.
+- Валидируемые настройки `Boolean`, `Number` и `Mode`, автоматически сохраняемые менеджером конфигурации.
+- Версионируемый JSON-конфиг:
+  - ограничение размера,
+  - валидация каждой настройки,
+  - отказ перезаписывать битые/неподдерживаемые файлы,
+  - атомарная замена там, где это поддерживается.
+- Настройки UI хранятся отдельно от настроек модулей.
+- Ленивая инициализация синглтона `ClientPreferences` с потокобезопасной double-checked locking.
 
-## Modules
+## Модули
 
 ### Movement
 
-| Module | Description |
+| Модуль | Описание |
 | --- | --- |
-| **Auto Sprint** | Requests ordinary vanilla sprint while moving forward and while common vanilla restrictions permit it. The "pause while using an item" option is enabled by default. Does not modify packets or bypass server checks. |
+| **Auto Sprint** | Запрашивает обычный ванильный спринт при движении вперёд и при стандартных ванильных ограничениях. Опция «пауза при использовании предмета» включена по умолчанию. Пакеты не модифицируются, серверные проверки не обходятся. |
 
 ### Player
 
-| Module | Description |
+| Модуль | Описание |
 | --- | --- |
-| **FOV Changer** | Adjusts the player's field of view within safe bounds (30–110). |
+| **FOV Changer** | Меняет FOV игрока в безопасных пределах (30–110). |
 
 ### Render
 
-| Module | Description |
+| Модуль | Описание |
 | --- | --- |
-| **Fullbright** | Applies the night vision effect for better visibility in dark areas. |
-| **No Hurt Cam** | Disables camera shake on damage, with optional view bobbing disable. |
+| **Fullbright** | Накладывает эффект ночного зрения для лучшей видимости в тёмных местах. |
+| **No Hurt Cam** | Отключает тряску камеры при получении урона, опционально отключает view bobbing. |
 
 ### HUD
 
-| Module | Description |
+| Модуль | Описание |
 | --- | --- |
-| **Watermark** | NECROZDLC mark, version and current FPS (cached to prevent 0 FPS on first frames). |
-| **Coordinates** | XYZ and dimension. |
-| **Potion HUD** | Active effects and remaining time. |
-| **Target Info** | Visible name, health, armor (or `"none"`), held item and synchronized armor summary for the player under the crosshair. |
-| **Armor Status** | Local armor durability. |
-| **Performance Monitor** | FPS (cached) and approximate Java heap usage. |
-| **Keystrokes** | Local movement and jump-key state. |
+| **Watermark** | Метка NECROZDLC, версия и текущий FPS (кэшируется, чтобы не показывать 0 FPS на первых кадрах). |
+| **Coordinates** | XYZ и измерение. |
+| **Potion HUD** | Активные эффекты и оставшееся время. |
+| **Target Info** | Видимое имя, здоровье, броня (или `"none"`), предмет в руке и синхронизированная сводка брони для игрока под прицелом. |
+| **Armor Status** | Прочность локальной брони. |
+| **Performance Monitor** | FPS (кэш) и приблизительное использование Java heap. |
+| **Keystrokes** | Состояние локальных клавиш движения и прыжка. |
 
-## GUI and HUD
+## GUI и HUD
 
-- **Right Shift** opens the module GUI; **Right Alt** opens HUD Studio.
-- Module GUI includes:
-  - search,
-  - category tabs,
-  - click-to-toggle,
-  - right-click module settings,
-  - six themes,
-  - RU/EN labels,
-  - adjustable GUI scale.
-- Module settings screen supports:
-  - drag-slider for numbers,
-  - `Shift+Click` for ×10 step,
-  - `Alt+Click` for reset,
-  - keyboard input,
-  - **Reset all** button.
-- HUD widgets use a consistent dark panel style with theme-aware backgrounds.
-- **HUD Studio** controls:
-  - Left-click + drag — move a widget.
-  - Scroll over a widget — resize from 60% to 180%.
-  - Right-click a widget — reset its size.
-  - `G` — toggle 4-pixel grid snapping.
-  - `R` — reset saved positions and sizes.
-- HUD positions use normalized coordinates and survive resolution changes. Layout movement is held in memory during dragging and saved on release/close; size changes are saved immediately.
+- **Right Shift** открывает GUI модулей, **Right Alt** — HUD Studio.
+- GUI модулей:
+  - поиск,
+  - табы категорий,
+  - переключение по клику,
+  - настройки модуля по правому клику,
+  - шесть тем,
+  - метки RU/EN,
+  - масштаб GUI.
+- Экран настроек модуля:
+  - drag-слайдер для чисел,
+  - `Shift+Click` — шаг ×10,
+  - `Alt+Click` — сброс,
+  - ввод с клавиатуры,
+  - кнопка **Reset all**.
+- Виджеты HUD используют единый тёмный стиль панели с фоном под тему.
+- **HUD Studio:**
+  - ЛКМ + перетаскивание — перемещение виджета.
+  - Скролл над виджетом — изменение размера от 60% до 180%.
+  - ПКМ по виджету — сброс размера.
+  - `G` — привязка к сетке 4 пикселя.
+  - `R` — сброс сохранённых позиций и размеров.
+- Позиции HUD используют нормализованные координаты и переживают смену разрешения. Перемещение держится в памяти во время драга и сохраняется по отпусканию/закрытию; размеры сохраняются сразу.
 
-## Build and Test
+## Сборка и тест
 
-Use **JDK 21** and **Gradle 8.12** from the project directory.
+Нужны **JDK 21** и **Gradle 8.12**, запускать из каталога проекта:
 
 ```bash
 java -version
