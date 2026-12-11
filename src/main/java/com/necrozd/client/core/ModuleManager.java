@@ -226,7 +226,7 @@ public final class ModuleManager {
             box.height = Math.round(box.baseHeight * scale);
             box.valid = true;
             // The module created its preference entry during render, so defaults are preserved.
-            box.scale = (float) preferences.widget(module.getId(), 0.01D, 0.01D).scale;
+            box.scale = (float) preferences.widget(module.getId(), 0.01D, 0.01D).scale();
         } else {
             box.valid = false;
         }

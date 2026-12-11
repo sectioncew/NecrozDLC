@@ -11,25 +11,28 @@ import net.fabricmc.loader.api.FabricLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Persistent storage for the friends list and custom entity tags.
+ * Persistent storage for friends, staff, and custom entity tags.
+ * All lists are case-insensitive (stored lowercase).
  */
 public final class SocialManager {
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
     private static Path file;
 
-    private static final List<String> friends = new ArrayList<>();
+    private static final Set<String> friends = new HashSet<>();
+    private static final Set<String> staff = new HashSet<>();
     private static final Map<String, String> tags = new LinkedHashMap<>();
     private static boolean loaded = false;
 
-    private SocialManager() {
-    }
+    private SocialManager() {}
 
     public static void load() {
         if (loaded) return;
@@ -42,9 +45,8 @@ public final class SocialManager {
             if (!root.isJsonObject()) return;
             JsonObject object = root.getAsJsonObject();
 
-            JsonElement friendsEl = object.get("friends");
-            if (friendsEl != null && friendsEl.isJsonArray()) {
-                for (JsonElement el : friendsEl.getAsJsonArray()) {
+            if (object.has("friends") && object.get("friends").isJsonArray()) {
+                for (JsonElement el : object.getAsJsonArray("friends")) {
                     if (el.isJsonPrimitive()) {
                         String name = el.getAsString();
                         if (!name.isEmpty()) friends.add(name.toLowerCase(Locale.ROOT));
@@ -52,35 +54,49 @@ public final class SocialManager {
                 }
             }
 
-            JsonElement tagsEl = object.get("tags");
-            if (tagsEl != null && tagsEl.isJsonObject()) {
-                for (Map.Entry<String, JsonElement> entry : tagsEl.getAsJsonObject().entrySet()) {
+            if (object.has("staff") && object.get("staff").isJsonArray()) {
+                for (JsonElement el : object.getAsJsonArray("staff")) {
+                    if (el.isJsonPrimitive()) {
+                        String name = el.getAsString();
+                        if (!name.isEmpty()) staff.add(name.toLowerCase(Locale.ROOT));
+                    }
+                }
+            }
+
+            if (object.has("tags") && object.get("tags").isJsonObject()) {
+                for (Map.Entry<String, JsonElement> entry : object.getAsJsonObject("tags").entrySet()) {
                     if (entry.getValue().isJsonPrimitive()) {
                         tags.put(entry.getKey().toLowerCase(Locale.ROOT), entry.getValue().getAsString());
                     }
                 }
             }
-        } catch (Exception ignored) {
-        }
+        } catch (Exception ignored) {}
     }
 
     private static void save() {
         if (file == null) return;
         JsonObject root = new JsonObject();
-        com.google.gson.JsonArray arr = new com.google.gson.JsonArray();
-        for (String f : friends) arr.add(f);
-        root.add("friends", arr);
+
+        com.google.gson.JsonArray friendsArr = new com.google.gson.JsonArray();
+        for (String f : friends) friendsArr.add(f);
+        root.add("friends", friendsArr);
+
+        com.google.gson.JsonArray staffArr = new com.google.gson.JsonArray();
+        for (String s : staff) staffArr.add(s);
+        root.add("staff", staffArr);
+
         JsonObject tagObj = new JsonObject();
         for (Map.Entry<String, String> entry : tags.entrySet()) {
             tagObj.addProperty(entry.getKey(), entry.getValue());
         }
         root.add("tags", tagObj);
+
         try {
             SafeFiles.atomicWrite(file, GSON.toJson(root));
-        } catch (Exception ignored) {
-        }
+        } catch (Exception ignored) {}
     }
 
+    // ===== Friends =====
     public static List<String> friends() {
         return new ArrayList<>(friends);
     }
@@ -92,11 +108,9 @@ public final class SocialManager {
 
     public static boolean addFriend(String name) {
         if (name == null || name.isEmpty()) return false;
-        String lower = name.toLowerCase(Locale.ROOT);
-        if (friends.contains(lower)) return false;
-        friends.add(lower);
-        save();
-        return true;
+        boolean added = friends.add(name.toLowerCase(Locale.ROOT));
+        if (added) save();
+        return added;
     }
 
     public static boolean removeFriend(String name) {
@@ -106,6 +120,41 @@ public final class SocialManager {
         return removed;
     }
 
+    public static void clearFriends() {
+        friends.clear();
+        save();
+    }
+
+    // ===== Staff =====
+    public static List<String> staff() {
+        return new ArrayList<>(staff);
+    }
+
+    public static boolean isStaff(String name) {
+        if (name == null) return false;
+        return staff.contains(name.toLowerCase(Locale.ROOT));
+    }
+
+    public static boolean addStaff(String name) {
+        if (name == null || name.isEmpty()) return false;
+        boolean added = staff.add(name.toLowerCase(Locale.ROOT));
+        if (added) save();
+        return added;
+    }
+
+    public static boolean removeStaff(String name) {
+        if (name == null) return false;
+        boolean removed = staff.remove(name.toLowerCase(Locale.ROOT));
+        if (removed) save();
+        return removed;
+    }
+
+    public static void clearStaff() {
+        staff.clear();
+        save();
+    }
+
+    // ===== Tags =====
     public static void setTag(String name, String value) {
         if (name == null || value == null) return;
         tags.put(name.toLowerCase(Locale.ROOT), value);
@@ -114,9 +163,7 @@ public final class SocialManager {
 
     public static void removeTag(String name) {
         if (name == null) return;
-        if (tags.remove(name.toLowerCase(Locale.ROOT)) != null) {
-            save();
-        }
+        if (tags.remove(name.toLowerCase(Locale.ROOT)) != null) save();
     }
 
     public static String getTag(String name) {
@@ -128,9 +175,6 @@ public final class SocialManager {
         return new LinkedHashMap<>(tags);
     }
 
-    /**
-     * Returns a compact summary string like "steve:VIP, alex:admin" for display in chat.
-     */
     public static String tagsSummary() {
         if (tags.isEmpty()) return "(none)";
         StringBuilder sb = new StringBuilder();

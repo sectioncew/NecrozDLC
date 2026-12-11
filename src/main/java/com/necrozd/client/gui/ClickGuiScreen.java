@@ -7,6 +7,8 @@ import com.necrozd.client.core.Module;
 import com.necrozd.client.core.ModuleCategory;
 import com.necrozd.client.core.NumberSetting;
 import com.necrozd.client.core.Setting;
+import com.necrozd.client.gui.theme.Theme;
+import com.necrozd.client.gui.theme.ThemeManager;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.text.Text;
@@ -17,16 +19,25 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class ClickGuiScreen extends Screen {
-    private static final int PANEL_WIDTH = 115;
-    private static final int PANEL_HEADER_HEIGHT = 22;
-    private static final int MODULE_HEIGHT = 18;
-    private static final int SETTING_HEIGHT = 18;
-    private static final int CORNER_RADIUS = 6;
 
-    private final List<CategoryPanel> panels = new ArrayList<>();
+    public enum Layout { CLASSIC, CS }
+    public enum OpenDirection { TOP, BOTTOM, LEFT, RIGHT }
+
+    private final List<Panel> panels = new ArrayList<>();
+    private Layout layout = Layout.CLASSIC;
+    private OpenDirection openDir = OpenDirection.TOP;
     private long openTime;
-    private float introProgress = 0;
+    private float openProgress = 0;
     private float bgAlpha = 0;
+    private String searchQuery = "";
+    private boolean searchFocused = false;
+    private Panel draggedPanel = null;
+    private String hoveredModuleId = null;
+    private String hoveredSettingId = null;
+    private long hoverStartTime = 0;
+
+    // Окно GUI (не fullscreen!)
+    private int guiX, guiY, guiW, guiH;
 
     public ClickGuiScreen() {
         super(Text.literal("NECROZDLC ClickGUI"));
@@ -37,160 +48,373 @@ public class ClickGuiScreen extends Screen {
         super.init();
         panels.clear();
 
-        int x = 30;
-        int y = 40;
+        // Окно по центру, ~70% экрана
+        guiW = Math.min(720, width - 80);
+        guiH = Math.min(480, height - 80);
+        guiX = (width - guiW) / 2;
+        guiY = (height - guiH) / 2;
+
+        if (layout == Layout.CLASSIC) initClassicLayout();
+        else initCSLayout();
+
+        this.openTime = Util.getMeasuringTimeMs();
+        this.openProgress = 0;
+        this.bgAlpha = 0;
+    }
+
+    private void initClassicLayout() {
+        int x = guiX + 15;
+        int y = guiY + 50;
+        int panelWidth = 135;
         int columnCount = 0;
-        int maxPerColumn = Math.max(1, (height - 80) / 240);
+        int maxPerColumn = Math.max(1, (guiH - 80) / 240);
 
         for (ModuleCategory category : ModuleCategory.values()) {
             List<Module> modules = NecrozDLCClient.MODULES.byCategory(category);
             if (modules.isEmpty()) continue;
-
-            if (columnCount >= maxPerColumn && columnCount > 0) {
-                x += PANEL_WIDTH + 12;
-                y = 40;
+            if (columnCount >= maxPerColumn) {
+                x += panelWidth + 14;
+                y = guiY + 50;
                 columnCount = 0;
             }
-
-            CategoryPanel panel = new CategoryPanel(category, x, y, modules);
-            panel.introDelay = panels.size() * 60;
+            Panel panel = new Panel(category, x, y, panelWidth, modules);
+            panel.introDelay = panels.size() * 50;
             panels.add(panel);
-            y += Math.min(240, PANEL_HEADER_HEIGHT + modules.size() * MODULE_HEIGHT + 8) + 12;
+            y += Math.min(220, Panel.HEADER + modules.size() * Panel.ROW + 10) + 14;
             columnCount++;
         }
+    }
 
-        this.openTime = Util.getMeasuringTimeMs();
-        this.introProgress = 0;
-        this.bgAlpha = 0;
+    private void initCSLayout() {
+        int contentX = guiX + 120;
+        int contentY = guiY + 50;
+        int contentW = guiW - 135;
+        for (ModuleCategory category : ModuleCategory.values()) {
+            List<Module> mods = NecrozDLCClient.MODULES.byCategory(category);
+            if (mods.isEmpty()) continue;
+            panels.add(new Panel(category, contentX, contentY, contentW, mods));
+        }
     }
 
     @Override
-    public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-        long currentTime = Util.getMeasuringTimeMs();
-        long elapsed = currentTime - openTime;
-        float rawIntro = MathHelper.clamp(elapsed / 500.0f, 0, 1);
-        introProgress = RenderUtil.easeOutCubic(rawIntro);
+    public void render(DrawContext ctx, int mx, int my, float delta) {
+        long now = Util.getMeasuringTimeMs();
+        long elapsed = now - openTime;
+        float rawOpen = Math.min(1.0f, elapsed / 350.0f);
+        openProgress = RenderUtil.easeOutCubic(rawOpen);
         bgAlpha = RenderUtil.approach(bgAlpha, 1.0F, delta, 6.0F);
 
-        int bgTop = RenderUtil.withAlpha(Palette.BG_TOP, Math.round(240 * bgAlpha));
-        int bgBottom = RenderUtil.withAlpha(Palette.BG_BOTTOM, Math.round(250 * bgAlpha));
-        context.fillGradient(0, 0, width, height, bgTop, bgBottom);
+        // Лёгкий blur фона (не fullscreen!)
+        int bgA = Math.round(120 * openProgress * bgAlpha);
+        ctx.fill(0, 0, width, height, RenderUtil.withAlpha(0x000000, bgA));
 
-        drawTitleBar(context, mouseX, mouseY);
-
-        for (CategoryPanel panel : panels) {
-            panel.render(context, mouseX, mouseY, delta, elapsed, introProgress);
+        // Анимация по направлению
+        int offsetX = 0, offsetY = 0;
+        float slide = 1.0f - openProgress;
+        switch (openDir) {
+            case TOP -> offsetY = (int) (-30 * slide);
+            case BOTTOM -> offsetY = (int) (30 * slide);
+            case LEFT -> offsetX = (int) (-40 * slide);
+            case RIGHT -> offsetX = (int) (40 * slide);
         }
 
-        RenderUtil.renderRipples(context);
+        ctx.getMatrices().push();
+        ctx.getMatrices().translate(offsetX, offsetY, 0);
 
-        String hint = "Left-click: toggle  •  Right-click: settings  •  Drag header: move  •  ESC: close";
-        int hintWidth = RenderUtil.width(hint);
-        if (hintWidth > 0) {
-            RenderUtil.text(context, hint, (width - hintWidth) / 2, height - 16,
-                    RenderUtil.withAlpha(Palette.TEXT_FAINT, Math.round(180 * introProgress)), false);
+        var theme = ThemeManager.current();
+
+        // Основная панель GUI (окно, не fullscreen)
+        RenderUtil.glassPanel(ctx, guiX, guiY, guiW, guiH, 12, Math.round(235 * openProgress));
+
+        // Заголовок окна
+        renderWindowHeader(ctx, mx, my);
+
+        if (layout == Layout.CS) {
+            renderCSSidebar(ctx, mx, my);
+        }
+
+        // Панели модулей
+        for (Panel p : panels) {
+            p.render(ctx, mx - offsetX, my - offsetY, delta, elapsed, openProgress);
+        }
+
+        ctx.getMatrices().pop();
+
+        RenderUtil.renderRipples(ctx);
+        renderTooltip(ctx, mx, my);
+    }
+
+    private void renderWindowHeader(DrawContext ctx, int mx, int my) {
+        var theme = ThemeManager.current();
+        int headerH = 36;
+
+        // Градиентная полоска сверху
+        RenderUtil.hairline(ctx, guiX + 12, guiY + headerH - 1, guiW - 24,
+                RenderUtil.withAlpha(theme.accentFrom, 220),
+                RenderUtil.withAlpha(theme.accentTo, 220));
+
+        // Логотип
+        RenderUtil.text(ctx, "NECROZDLC", guiX + 14, guiY + 12, theme.text, false);
+        String ver = "v" + NecrozDLCClient.getVersion();
+        int tw = RenderUtil.width("NECROZDLC");
+        RenderUtil.text(ctx, ver, guiX + 16 + tw, guiY + 13, theme.textDim, false);
+
+        // Поиск по центру
+        int searchW = 220;
+        int searchX = guiX + (guiW - searchW) / 2;
+        int searchY = guiY + 8;
+        boolean searchHover = RenderUtil.inside(mx, my, searchX, searchY, searchW, 22);
+
+        RenderUtil.roundRect(ctx, searchX, searchY, searchW, 22, 6,
+                RenderUtil.withAlpha(theme.panelBg, 230));
+        int borderCol = searchFocused || searchHover ? theme.accentFrom : theme.border;
+        RenderUtil.roundBorder(ctx, searchX, searchY, searchW, 22, 6,
+                RenderUtil.withAlpha(borderCol, 220));
+
+        String display = searchFocused || !searchQuery.isEmpty()
+                ? (searchQuery + (searchFocused && (System.currentTimeMillis() / 500 % 2 == 0) ? "▏" : ""))
+                : "Search...";
+        int col = searchFocused || !searchQuery.isEmpty() ? theme.text : theme.textFaint;
+        RenderUtil.text(ctx, display, searchX + 8, searchY + 6, col);
+
+        // Тема справа
+        String themeName = theme.name;
+        int tnw = RenderUtil.width(themeName);
+        RenderUtil.text(ctx, themeName, guiX + guiW - tnw - 14, guiY + 12, theme.accentFrom, false);
+
+        // Статистика
+        String stats = NecrozDLCClient.MODULES.enabledCount() + "/" + NecrozDLCClient.MODULES.size();
+        RenderUtil.text(ctx, stats, guiX + guiW - tnw - RenderUtil.width(stats) - 28, guiY + 12, theme.textDim, false);
+    }
+
+    private void renderCSSidebar(DrawContext ctx, int mx, int my) {
+        var theme = ThemeManager.current();
+        int sidebarX = guiX + 8;
+        int sidebarY = guiY + 44;
+        int sidebarW = 105;
+        int sidebarH = guiH - 52;
+
+        RenderUtil.roundRect(ctx, sidebarX, sidebarY, sidebarW, sidebarH, 8,
+                RenderUtil.withAlpha(theme.panelBg, 200));
+
+        int catY = sidebarY + 8;
+        for (ModuleCategory cat : ModuleCategory.values()) {
+            if (NecrozDLCClient.MODULES.byCategory(cat).isEmpty()) continue;
+            boolean hover = RenderUtil.inside(mx, my, sidebarX + 4, catY, sidebarW - 8, 22);
+            if (hover) {
+                RenderUtil.roundRect(ctx, sidebarX + 4, catY, sidebarW - 8, 22, 5,
+                        RenderUtil.withAlpha(theme.accentFrom, 50));
+            }
+            RenderUtil.text(ctx, cat.label(), sidebarX + 10, catY + 6, theme.text);
+            catY += 26;
         }
     }
 
-    private void drawTitleBar(DrawContext context, int mouseX, int mouseY) {
-        int barHeight = 30;
-        RenderUtil.glass(context, 0, 0, width, barHeight, 0);
-        RenderUtil.hairline(context, 0, barHeight - 1, width,
-                RenderUtil.withAlpha(Palette.ACCENT_FROM, 220),
-                RenderUtil.withAlpha(Palette.ACCENT_TO, 220));
+    private void renderTooltip(DrawContext ctx, int mx, int my) {
+        if (hoveredModuleId == null && hoveredSettingId == null) {
+            hoverStartTime = 0;
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (hoverStartTime == 0) hoverStartTime = now;
+        if (now - hoverStartTime < 400) return;
 
-        String title = "NECROZDLC";
-        RenderUtil.text(context, title, 14, 9, Palette.TEXT, false);
+        float fadeIn = Math.min(1.0f, (now - hoverStartTime - 400) / 150.0f);
+        var theme = ThemeManager.current();
 
-        String version = "v" + NecrozDLCClient.getVersion();
-        int titleWidth = RenderUtil.width(title);
-        RenderUtil.text(context, version, 14 + titleWidth + 8, 11, Palette.TEXT_DIM, false);
+        String title = "";
+        String desc = "";
+        if (hoveredModuleId != null) {
+            Module m = NecrozDLCClient.MODULES.byId(hoveredModuleId);
+            if (m != null) { title = m.getName(); desc = m.getDescription(); }
+        } else if (hoveredSettingId != null) {
+            String[] parts = hoveredSettingId.split("::");
+            if (parts.length == 2) {
+                Module m = NecrozDLCClient.MODULES.byId(parts[0]);
+                if (m != null) {
+                    Setting s = m.getSetting(parts[1]);
+                    if (s != null) { title = s.getName(); desc = s.getDescription(); }
+                }
+            }
+        }
+        if (title.isEmpty()) return;
 
-        String stats = NecrozDLCClient.MODULES.enabledCount() + "/" + NecrozDLCClient.MODULES.size() + " enabled";
-        int statsWidth = RenderUtil.width(stats);
-        RenderUtil.text(context, stats, width - statsWidth - 14, 11, Palette.TEXT_DIM, false);
+        int titleW = RenderUtil.width(title);
+        int descW = desc.isEmpty() ? 0 : RenderUtil.width(desc);
+        int w = Math.max(titleW, descW) + 16;
+        int h = desc.isEmpty() ? 20 : 34;
+        int x = mx + 12, y = my + 12;
+        if (x + w > width - 5) x = mx - w - 12;
+        if (y + h > height - 5) y = my - h - 12;
+
+        int alpha = (int) (fadeIn * 240);
+        RenderUtil.roundRect(ctx, x, y, w, h, 6, RenderUtil.withAlpha(theme.panelBg, alpha));
+        RenderUtil.roundBorder(ctx, x, y, w, h, 6, RenderUtil.withAlpha(theme.border, alpha));
+        RenderUtil.text(ctx, title, x + 8, y + 4, RenderUtil.withAlpha(theme.text, alpha));
+        if (!desc.isEmpty()) {
+            RenderUtil.text(ctx, RenderUtil.truncate(desc, w - 16), x + 8, y + 18,
+                    RenderUtil.withAlpha(theme.textDim, alpha));
+        }
     }
 
     @Override
-    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+    public boolean mouseClicked(double mx, double my, int button) {
+        // Поиск
+        int searchW = 220;
+        int searchX = guiX + (guiW - searchW) / 2;
+        if (RenderUtil.inside(mx, my, searchX, guiY + 8, searchW, 22)) {
+            searchFocused = true;
+            return true;
+        } else {
+            searchFocused = false;
+        }
+
+        // Клик по теме — переключение
+        var theme = ThemeManager.current();
+        int tnw = RenderUtil.width(theme.name);
+        if (RenderUtil.inside(mx, my, guiX + guiW - tnw - 14, guiY + 8, tnw + 8, 20)) {
+            cycleTheme(button == 0 ? 1 : -1);
+            return true;
+        }
+
+        // Панели
         for (int i = panels.size() - 1; i >= 0; i--) {
-            if (panels.get(i).mouseClicked(mouseX, mouseY, button)) return true;
+            Panel p = panels.get(i);
+            if (p.mouseClicked(mx, my, button)) {
+                draggedPanel = p.dragging ? p : null;
+                return true;
+            }
         }
-        return super.mouseClicked(mouseX, mouseY, button);
+        return super.mouseClicked(mx, my, button);
+    }
+
+    private void cycleTheme(int dir) {
+        Theme[] themes = Theme.values();
+        int idx = 0;
+        for (int i = 0; i < themes.length; i++) {
+            if (themes[i] == ThemeManager.current()) { idx = i; break; }
+        }
+        idx = ((idx + dir) % themes.length + themes.length) % themes.length;
+        ThemeManager.set(themes[idx]);
     }
 
     @Override
-    public boolean mouseReleased(double mouseX, double mouseY, int button) {
-        for (CategoryPanel panel : panels) {
-            panel.mouseReleased();
-        }
-        return super.mouseReleased(mouseX, mouseY, button);
+    public boolean mouseReleased(double mx, double my, int button) {
+        for (Panel p : panels) p.mouseReleased();
+        draggedPanel = null;
+        return super.mouseReleased(mx, my, button);
     }
 
     @Override
-    public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
-        for (CategoryPanel panel : panels) {
-            if (panel.mouseDragged(mouseX, mouseY, deltaX, deltaY)) return true;
-        }
-        return super.mouseDragged(mouseX, mouseY, button, deltaX, deltaY);
+    public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
+        if (draggedPanel != null && draggedPanel.mouseDragged(mx, my)) return true;
+        return super.mouseDragged(mx, my, button, dx, dy);
     }
 
     @Override
-    public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+    public boolean mouseScrolled(double mx, double my, double hx, double vy) {
         for (int i = panels.size() - 1; i >= 0; i--) {
-            if (panels.get(i).mouseScrolled(mouseX, mouseY, verticalAmount)) return true;
+            if (panels.get(i).mouseScrolled(mx, my, vy)) return true;
         }
-        return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
+        return super.mouseScrolled(mx, my, hx, vy);
     }
 
     @Override
-    public boolean shouldPause() {
-        return false;
+    public boolean charTyped(char ch, int mods) {
+        if (searchFocused) {
+            searchQuery += ch;
+            applySearch();
+            return true;
+        }
+        return super.charTyped(ch, mods);
     }
 
-    private static class CategoryPanel {
-        private final ModuleCategory category;
-        private final List<Module> modules;
-        private float x, y;
-        private float targetX, targetY;
-        private float dragOffsetX, dragOffsetY;
-        private boolean dragging = false;
-        private float scroll = 0, targetScroll = 0;
-        private float expandProgress = 1.0F;
-        private boolean expanded = true;
-        private Module expandedModule = null;
-        private float expandedModuleProgress = 0;
-        private float headerHover = 0;
-        private long introDelay;
-        private long lastUpdateMs;
+    @Override
+    public boolean keyPressed(int code, int scan, int mods) {
+        if (searchFocused) {
+            if (code == 259 && !searchQuery.isEmpty()) {
+                searchQuery = searchQuery.substring(0, searchQuery.length() - 1);
+                applySearch();
+                return true;
+            }
+            if (code == 256) { searchFocused = false; return true; }
+        }
+        return super.keyPressed(code, scan, mods);
+    }
 
-        public CategoryPanel(ModuleCategory category, float x, float y, List<Module> modules) {
+    private void applySearch() {
+        String q = searchQuery.toLowerCase();
+        for (Panel p : panels) p.applyFilter(q);
+    }
+
+    public void setHoveredModule(String id) {
+        if ((id == null && hoveredModuleId != null) || (id != null && !id.equals(hoveredModuleId))) {
+            hoveredModuleId = id; hoverStartTime = 0;
+        }
+    }
+
+    public void setHoveredSetting(String id) {
+        if ((id == null && hoveredSettingId != null) || (id != null && !id.equals(hoveredSettingId))) {
+            hoveredSettingId = id; hoverStartTime = 0;
+        }
+    }
+
+    @Override
+    public boolean shouldPause() { return false; }
+
+    public void setLayout(Layout l) { this.layout = l; init(); }
+    public void setOpenDirection(OpenDirection d) { this.openDir = d; }
+
+    // ===== PANEL =====
+    private class Panel {
+        static final int HEADER = 22;
+        static final int ROW = 24;  // Увеличено расстояние между модулями
+        static final int SETTING_ROW = 20;
+
+        final ModuleCategory category;
+        final List<Module> allModules;
+        final List<Module> visibleModules;
+        float x, y, targetX, targetY;
+        final int width;
+        boolean dragging = false;
+        float dragOffsetX, dragOffsetY;
+        float scroll = 0, targetScroll = 0;
+        float expandProgress = 1.0F;
+        boolean expanded = true;
+        Module expandedModule = null;
+        float expandedModuleProgress = 0;
+        float headerHover = 0;
+        long introDelay;
+        long lastUpdateMs;
+
+        Panel(ModuleCategory category, float x, float y, int width, List<Module> mods) {
             this.category = category;
             this.x = this.targetX = x;
             this.y = this.targetY = y;
-            this.modules = modules;
+            this.width = width;
+            this.allModules = new ArrayList<>(mods);
+            this.visibleModules = new ArrayList<>(mods);
             this.lastUpdateMs = Util.getMeasuringTimeMs();
         }
 
-        private int contentHeight() {
+        int contentHeight() {
             int h = 0;
-            for (Module m : modules) {
-                h += MODULE_HEIGHT;
-                if (expandedModule == m) {
-                    h += m.getSettings().size() * SETTING_HEIGHT + 8;
+            for (Module m : visibleModules) {
+                h += ROW;
+                if (expandedModule == m && !m.getSettings().isEmpty()) {
+                    h += m.getSettings().size() * SETTING_ROW + 8;
                 }
             }
             return h;
         }
 
-        private int visibleContent() {
+        int visibleContent() {
             return Math.min(contentHeight(), 220);
         }
 
-        public void render(DrawContext context, int mouseX, int mouseY, float dt,
-                           long sinceOpen, float globalAlpha) {
+        void render(DrawContext ctx, int mx, int my, float dt, long sinceOpen, float globalAlpha) {
             long now = Util.getMeasuringTimeMs();
-            float frameDt = (now - lastUpdateMs) / 1000.0F;
+            float frameDt = Math.min(0.05f, (now - lastUpdateMs) / 1000.0f);
             lastUpdateMs = now;
 
             float introStart = sinceOpen - introDelay;
@@ -203,268 +427,242 @@ public class ClickGuiScreen extends Screen {
             expandProgress = RenderUtil.approach(expandProgress, expanded ? 1.0F : 0.0F, frameDt, 12.0F);
 
             int ix = Math.round(x);
-            int iy = Math.round(y + (1.0F - introEased) * 30.0F);
-            int panelHeight = PANEL_HEADER_HEIGHT + visibleContent() + 8;
+            int iy = Math.round(y + (1.0F - introEased) * 25.0F);
+            int panelH = HEADER + (expanded ? visibleContent() : 0) + 6;
 
-            boolean headerHovered = RenderUtil.inside(mouseX, mouseY, ix, iy, PANEL_WIDTH, PANEL_HEADER_HEIGHT)
-                    || dragging;
+            boolean headerHovered = RenderUtil.inside(mx, my, ix, iy, width, HEADER) || dragging;
             headerHover = RenderUtil.approach(headerHover, headerHovered ? 1.0F : 0.0F, frameDt, 10.0F);
 
-            float scale = 0.85F + 0.15F * introEased;
-            int alpha = Math.round(globalAlpha * introEased * 255.0F);
+            int alpha = (int) (255 * globalAlpha * introEased);
             if (alpha < 4) return;
 
-            context.fill(ix + 3, iy + 5, ix + PANEL_WIDTH + 3, iy + panelHeight + 5,
-                    RenderUtil.withAlpha(0x000000, alpha / 3));
+            var theme = ThemeManager.current();
 
-            RenderUtil.glass(context, ix, iy, PANEL_WIDTH, panelHeight, CORNER_RADIUS);
+            // Панель с прозрачностью
+            RenderUtil.glassPanel(ctx, ix, iy, width, panelH, 8, Math.round(alpha * 0.85f));
 
+            // Заголовок с tint категории
             int tint = category.tint();
-            int headerTop = RenderUtil.lerpColor(tint, 0xFF1A1A22, 0.4F);
-            int headerBottom = RenderUtil.lerpColor(tint, 0xFF101014, 0.6F);
-            context.fillGradient(ix + 1, iy + 1, ix + PANEL_WIDTH - 1, iy + PANEL_HEADER_HEIGHT - 1,
-                    RenderUtil.withAlpha(headerTop, Math.round(220 * globalAlpha * introEased)),
-                    RenderUtil.withAlpha(headerBottom, Math.round(80 * globalAlpha * introEased)));
+            int headerTop = RenderUtil.lerpColor(tint, theme.panelBg, 0.5F);
+            int headerBot = RenderUtil.lerpColor(tint, theme.panelBg, 0.7F);
+            RenderUtil.roundGradient(ctx, ix + 1, iy + 1, width - 2, HEADER - 2, 7,
+                    RenderUtil.withAlpha(headerTop, (int) (180 * globalAlpha * introEased)),
+                    RenderUtil.withAlpha(headerBot, (int) (60 * globalAlpha * introEased)));
 
             if (headerHover > 0.01F) {
-                context.fill(ix + 1, iy + 1, ix + PANEL_WIDTH - 1, iy + PANEL_HEADER_HEIGHT - 1,
-                        RenderUtil.withAlpha(tint, Math.round(50 * headerHover * globalAlpha)));
+                ctx.fill(ix + 1, iy + 1, ix + width - 1, iy + HEADER - 1,
+                        RenderUtil.withAlpha(tint, (int) (40 * headerHover * globalAlpha)));
             }
 
-            RenderUtil.text(context, category.label(), ix + 10, iy + 7,
-                    RenderUtil.withAlpha(0xFFFFFF, Math.round(255 * globalAlpha * introEased)), false);
+            RenderUtil.text(ctx, category.label(), ix + 10, iy + 6,
+                    RenderUtil.withAlpha(theme.text, alpha));
 
-            String count = Integer.toString(modules.size());
-            int countWidth = RenderUtil.width(count);
-            int badgeX = ix + PANEL_WIDTH - countWidth - 16;
-            RenderUtil.roundRect(context, badgeX - 4, iy + 6, countWidth + 8, 12, 3,
-                    RenderUtil.withAlpha(0x000000, Math.round(100 * globalAlpha * introEased)));
-            RenderUtil.text(context, count, badgeX, iy + 8,
-                    RenderUtil.withAlpha(0xFFFFFF, Math.round(220 * globalAlpha * introEased)), false);
+            String count = Integer.toString(visibleModules.size());
+            int cw = RenderUtil.width(count);
+            RenderUtil.roundRect(ctx, ix + width - cw - 14, iy + 5, cw + 8, 12, 3,
+                    RenderUtil.withAlpha(0x000000, (int) (100 * globalAlpha * introEased)));
+            RenderUtil.text(ctx, count, ix + width - cw - 10, iy + 7,
+                    RenderUtil.withAlpha(theme.text, (int) (220 * globalAlpha * introEased)));
 
-            if (expanded && expandProgress > 0.05F) {
-                int contentY = iy + PANEL_HEADER_HEIGHT;
-                int contentHeight = visibleContent();
-                RenderUtil.scissor(context, ix + 1, contentY, PANEL_WIDTH - 2, contentHeight);
+            if (!expanded || expandProgress < 0.05F) return;
 
-                int moduleY = contentY - Math.round(scroll);
-                int moduleIndex = 0;
-                for (Module module : modules) {
-                    float moduleStagger = moduleIndex * 0.04F;
-                    float moduleProgress = MathHelper.clamp(
-                            (expandProgress - moduleStagger) / (1.0F - moduleStagger), 0, 1);
+            int contentY = iy + HEADER;
+            int contentH = visibleContent();
+            RenderUtil.scissor(ctx, ix + 1, contentY, width - 2, contentH);
 
-                    if (moduleY >= contentY - MODULE_HEIGHT && moduleY < contentY + contentHeight
-                            && moduleProgress > 0.01F) {
-                        renderModule(context, module, ix + 4, moduleY, PANEL_WIDTH - 8,
-                                mouseX, mouseY, globalAlpha * introEased * moduleProgress, frameDt);
-                    }
-                    moduleY += MODULE_HEIGHT;
-                    if (expandedModule == module) {
-                        moduleY += module.getSettings().size() * SETTING_HEIGHT + 8;
-                    }
-                    moduleIndex++;
+            int moduleY = contentY - Math.round(scroll);
+            int moduleIndex = 0;
+            for (Module m : visibleModules) {
+                float stagger = moduleIndex * 0.04F;
+                float p = MathHelper.clamp((expandProgress - stagger) / (1.0F - stagger), 0, 1);
+                if (moduleY >= contentY - ROW && moduleY < contentY + contentH && p > 0.01F) {
+                    renderModule(ctx, m, ix + 4, moduleY, width - 8, mx, my,
+                            globalAlpha * introEased * p, frameDt);
                 }
-
-                RenderUtil.endScissor(context);
-
-                int totalContent = contentHeight();
-                if (totalContent > contentHeight) {
-                    float scrollRatio = scroll / (totalContent - contentHeight);
-                    int barHeight = Math.max(16, Math.round((float) contentHeight / totalContent * contentHeight));
-                    int barY = contentY + Math.round(scrollRatio * (contentHeight - barHeight));
-                    RenderUtil.roundRect(context, ix + PANEL_WIDTH - 4, barY, 3, barHeight, 2,
-                            RenderUtil.withAlpha(Palette.ACCENT_FROM,
-                                    Math.round(180 * globalAlpha * introEased)));
+                moduleY += ROW;
+                if (expandedModule == m && !m.getSettings().isEmpty()) {
+                    moduleY += m.getSettings().size() * SETTING_ROW + 8;
                 }
+                moduleIndex++;
             }
 
-            RenderUtil.roundBorder(context, ix, iy, PANEL_WIDTH, panelHeight, CORNER_RADIUS,
-                    RenderUtil.withAlpha(Palette.BORDER_HI, Math.round(140 * globalAlpha * introEased)));
+            RenderUtil.endScissor(ctx);
+
+            int total = contentHeight();
+            if (total > contentH) {
+                float ratio = scroll / (total - contentH);
+                int barH = Math.max(16, Math.round((float) contentH / total * contentH));
+                int barY = contentY + Math.round(ratio * (contentH - barH));
+                RenderUtil.roundRect(ctx, ix + width - 4, barY, 2, barH, 1,
+                        RenderUtil.withAlpha(theme.accentFrom, (int) (180 * globalAlpha * introEased)));
+            }
         }
 
-        private void renderModule(DrawContext context, Module module, int x, int y, int width,
-                                  double mouseX, double mouseY, float alpha, float dt) {
-            boolean hovered = RenderUtil.inside(mouseX, mouseY, x, y, width, MODULE_HEIGHT);
-            float hoverT = RenderUtil.approach(0, hovered ? 1.0F : 0.0F, dt, 12.0F);
-            float enableT = RenderUtil.approach(0, module.isEnabled() ? 1.0F : 0.0F, dt, 10.0F);
+        private void renderModule(DrawContext ctx, Module m, int x, int y, int w,
+                                  int mx, int my, float alpha, float dt) {
+            boolean hover = RenderUtil.inside(mx, my, x, y, w, ROW);
+            float hoverT = RenderUtil.animate("mod.h." + m.getId(), hover ? 1f : 0f, 12f);
+            float enableT = RenderUtil.animate("mod.e." + m.getId(), m.isEnabled() ? 1f : 0f, 10f);
+            var theme = ThemeManager.current();
+            int a = (int) (255 * alpha);
 
-            int a = Math.round(alpha * 255.0F);
-            if (a < 4) return;
-
-            int bgColor = RenderUtil.lerpColor(
-                    RenderUtil.withAlpha(0x000000, 0),
-                    RenderUtil.withAlpha(Palette.ACCENT_FROM, 45), hoverT);
-            if ((bgColor >>> 24) > 0) {
-                RenderUtil.roundRect(context, x, y + 1, width, MODULE_HEIGHT - 2, 4, bgColor);
+            // Hover фон с прозрачностью
+            if (hoverT > 0.01f) {
+                RenderUtil.roundRect(ctx, x, y + 2, w, ROW - 4, 5,
+                        RenderUtil.withAlpha(theme.accentFrom, (int) (35 * hoverT * alpha)));
             }
 
-            if (enableT > 0.01F) {
-                int barColor = RenderUtil.withAlpha(
-                        RenderUtil.accent(0.5F), Math.round(255 * enableT * alpha));
-                RenderUtil.roundRect(context, x, y + 4, 2, MODULE_HEIGHT - 8, 1, barColor);
+            // Индикатор включения — цветом темы
+            if (enableT > 0.01f) {
+                int barColor = RenderUtil.withAlpha(theme.enabledBar, (int) (255 * enableT * alpha));
+                RenderUtil.glowBar(ctx, x, y + 5, ROW - 10, barColor, enableT * alpha);
             }
 
-            int textColor = RenderUtil.lerpColor(Palette.TEXT_DIM, Palette.TEXT, enableT);
-            RenderUtil.text(context, module.getName(), x + 8, y + 5,
-                    RenderUtil.withAlpha(textColor, a), false);
+            int textCol = RenderUtil.lerpColor(theme.textDim, theme.text, enableT);
+            RenderUtil.text(ctx, m.getName(), x + 10, y + 8,
+                    RenderUtil.withAlpha(textCol, a));
 
-            if (!module.getSettings().isEmpty()) {
-                String indicator = (expandedModule == module) ? "−" : "+";
-                RenderUtil.text(context, indicator, x + width - 10, y + 5,
-                        RenderUtil.withAlpha(Palette.TEXT_FAINT, a), false);
+            if (!m.getSettings().isEmpty()) {
+                String ind = (expandedModule == m) ? "−" : "+";
+                RenderUtil.text(ctx, ind, x + w - 12, y + 8,
+                        RenderUtil.withAlpha(theme.textFaint, a));
             }
 
-            if (expandedModule == module) {
-                expandedModuleProgress = RenderUtil.approach(expandedModuleProgress, 1.0F, dt, 10.0F);
-                int settingY = y + MODULE_HEIGHT + 3;
-                int settingIndex = 0;
-                for (Setting setting : module.getSettings()) {
-                    float settingStagger = settingIndex * 0.03F;
-                    float settingProgress = MathHelper.clamp(
-                            (expandedModuleProgress - settingStagger) / (1.0F - settingStagger), 0, 1);
+            if (hover) {
+                ClickGuiScreen.this.setHoveredModule(m.getId());
+                ClickGuiScreen.this.setHoveredSetting(null);
+            }
 
-                    if (settingProgress > 0.01F) {
-                        int settingAlpha = Math.round(alpha * settingProgress * 255.0F);
-                        renderSetting(context, setting, x + 6, settingY, width - 12,
-                                mouseX, mouseY, settingAlpha, dt);
+            if (expandedModule == m && !m.getSettings().isEmpty()) {
+                expandedModuleProgress = RenderUtil.animate("mod.exp." + m.getId(), 1f, 10f);
+                int sx = x + 6, sy = y + ROW + 3, sw = w - 12;
+                int sh = m.getSettings().size() * SETTING_ROW + 4;
+
+                RenderUtil.roundRect(ctx, sx, sy, sw, Math.round(sh * expandedModuleProgress), 5,
+                        RenderUtil.withAlpha(0x000000, (int) (70 * expandedModuleProgress * alpha)));
+
+                if (expandedModuleProgress > 0.1f) {
+                    int setY = sy + 2;
+                    int i = 0;
+                    for (Setting s : m.getSettings()) {
+                        float stagger = i * 0.03f;
+                        float p = Math.max(0, Math.min(1, (expandedModuleProgress - stagger) / (1 - stagger)));
+                        if (p > 0.01f) {
+                            int sa = (int) (255 * p * alpha);
+                            renderSetting(ctx, s, sx + 4, setY + (int) ((1 - p) * 6), sw - 8, mx, my, sa);
+                        }
+                        setY += SETTING_ROW;
+                        i++;
                     }
-                    settingY += SETTING_HEIGHT;
-                    settingIndex++;
                 }
+            } else {
+                RenderUtil.animate("mod.exp." + m.getId(), 0f, 14f);
             }
         }
 
-        private void renderSetting(DrawContext context, Setting setting, int x, int y, int width,
-                                   double mouseX, double mouseY, int alpha, float dt) {
-            context.fill(x, y, x + width, y + SETTING_HEIGHT - 2,
-                    RenderUtil.withAlpha(0x000000, Math.round(alpha * 0.15F)));
+        private void renderSetting(DrawContext ctx, Setting s, int x, int y, int w,
+                                   int mx, int my, int alpha) {
+            boolean hover = RenderUtil.inside(mx, my, x, y, w, SETTING_ROW - 2);
+            var theme = ThemeManager.current();
 
-            if (setting instanceof BooleanSetting bs) {
-                renderBooleanSetting(context, bs, x, y, width, alpha, dt);
-            } else if (setting instanceof NumberSetting ns) {
-                renderNumberSetting(context, ns, x, y, width, mouseX, alpha, dt);
-            } else if (setting instanceof ModeSetting ms) {
-                renderModeSetting(context, ms, x, y, width, alpha);
+            if (hover) {
+                ClickGuiScreen.this.setHoveredModule(null);
+                ClickGuiScreen.this.setHoveredSetting(
+                        expandedModule != null ? expandedModule.getId() + "::" + s.getId() : null);
+            }
+
+            if (s instanceof BooleanSetting bs) {
+                String label = RenderUtil.truncate(bs.getName(), w - 32);
+                RenderUtil.text(ctx, label, x + 4, y + 5, RenderUtil.withAlpha(theme.textDim, alpha));
+
+                float t = RenderUtil.animate("bs." + s.getId(), bs.get() ? 1f : 0f, 14f);
+                int pillX = x + w - 26, pillY = y + 5;
+                int pillBg = RenderUtil.lerpColor(theme.border, theme.accentFrom, t);
+                RenderUtil.roundRect(ctx, pillX, pillY, 22, 10, 5, RenderUtil.withAlpha(pillBg, alpha));
+                int knobX = pillX + 1 + Math.round(12 * t);
+                RenderUtil.roundRect(ctx, knobX, pillY + 1, 8, 8, 4,
+                        RenderUtil.withAlpha(0xFFFFFF, alpha));
+
+            } else if (s instanceof NumberSetting ns) {
+                String label = RenderUtil.truncate(ns.getName(), w - 50);
+                RenderUtil.text(ctx, label, x + 4, y + 2, RenderUtil.withAlpha(theme.textDim, alpha));
+                String val = ns.format();
+                int vw = RenderUtil.width(val);
+                RenderUtil.text(ctx, val, x + w - vw - 4, y + 2, RenderUtil.withAlpha(theme.text, alpha));
+
+                int sliderY = y + 12, sliderW = w - 8;
+                RenderUtil.roundRect(ctx, x + 4, sliderY, sliderW, 3, 1, RenderUtil.withAlpha(theme.border, alpha));
+                int filled = Math.round((float) ns.getFraction() * sliderW);
+                if (filled > 0) {
+                    ctx.fillGradient(x + 4, sliderY, x + 4 + filled, sliderY + 3,
+                            RenderUtil.withAlpha(theme.accentFrom, alpha),
+                            RenderUtil.withAlpha(theme.accentTo, alpha));
+                }
+                int handleX = x + 4 + Math.round((float) ns.getFraction() * (sliderW - 6));
+                RenderUtil.roundRect(ctx, handleX, sliderY - 2, 6, 7, 3,
+                        RenderUtil.withAlpha(0xFFFFFF, alpha));
+
+            } else if (s instanceof ModeSetting ms) {
+                String label = RenderUtil.truncate(ms.getName(), w - 20);
+                RenderUtil.text(ctx, label, x + 4, y + 2, RenderUtil.withAlpha(theme.textDim, alpha));
+                String mode = "< " + ms.get() + " >";
+                int mw = RenderUtil.width(mode);
+                RenderUtil.text(ctx, mode, x + (w - mw) / 2, y + 10,
+                        RenderUtil.withAlpha(theme.accentFrom, alpha));
             }
         }
 
-        private void renderBooleanSetting(DrawContext context, BooleanSetting setting,
-                                          int x, int y, int width, int alpha, float dt) {
-            String label = RenderUtil.truncate(setting.getName(), width - 32);
-            RenderUtil.text(context, label, x + 4, y + 5,
-                    RenderUtil.withAlpha(Palette.TEXT_DIM, alpha), false);
+        boolean mouseClicked(double mx, double my, int button) {
+            int ix = Math.round(x), iy = Math.round(y);
+            int panelH = HEADER + (expanded ? visibleContent() : 0) + 6;
 
-            float pillT = RenderUtil.approach(0, setting.get() ? 1.0F : 0.0F, dt, 14.0F);
-            int pillX = x + width - 26;
-            int pillY = y + 4;
-            int pillW = 22, pillH = 10;
-            int pillBg = RenderUtil.lerpColor(Palette.GRAPHITE, Palette.ACCENT_FROM, pillT);
-            RenderUtil.roundRect(context, pillX, pillY, pillW, pillH, pillH / 2,
-                    RenderUtil.withAlpha(pillBg, alpha));
-
-            int knobX = pillX + 1 + Math.round((pillW - pillH) * pillT);
-            RenderUtil.roundRect(context, knobX, pillY + 1, pillH - 2, pillH - 2, (pillH - 2) / 2,
-                    RenderUtil.withAlpha(0xFFFFFF, alpha));
-        }
-
-        private void renderNumberSetting(DrawContext context, NumberSetting setting,
-                                         int x, int y, int width, double mouseX, int alpha, float dt) {
-            String label = RenderUtil.truncate(setting.getName(), width - 50);
-            RenderUtil.text(context, label, x + 4, y + 2,
-                    RenderUtil.withAlpha(Palette.TEXT_DIM, alpha), false);
-
-            String value = setting.format();
-            int valueWidth = RenderUtil.width(value);
-            RenderUtil.text(context, value, x + width - valueWidth - 4, y + 2,
-                    RenderUtil.withAlpha(Palette.TEXT, alpha), false);
-
-            int sliderY = y + 12;
-            context.fill(x + 4, sliderY + 1, x + width - 4, sliderY + 3,
-                    RenderUtil.withAlpha(Palette.BORDER, 200));
-
-            int filled = Math.round((float) setting.getFraction() * (width - 8));
-            if (filled > 0) {
-                context.fillGradient(x + 4, sliderY + 1, x + 4 + filled, sliderY + 3,
-                        RenderUtil.withAlpha(Palette.ACCENT_FROM, alpha),
-                        RenderUtil.withAlpha(Palette.ACCENT_TO, alpha));
-            }
-
-            int handleX = x + 4 + Math.round((float) setting.getFraction() * (width - 12));
-            RenderUtil.roundRect(context, handleX, sliderY - 1, 4, 6, 2,
-                    RenderUtil.withAlpha(0xFFFFFF, alpha));
-        }
-
-        private void renderModeSetting(DrawContext context, ModeSetting setting,
-                                       int x, int y, int width, int alpha) {
-            String label = RenderUtil.truncate(setting.getName(), width - 16);
-            RenderUtil.text(context, label, x + 4, y + 2,
-                    RenderUtil.withAlpha(Palette.TEXT_DIM, alpha), false);
-
-            String mode = "< " + setting.get() + " >";
-            int modeWidth = RenderUtil.width(mode);
-            RenderUtil.text(context, mode, x + (width - modeWidth) / 2, y + 11,
-                    RenderUtil.withAlpha(Palette.ACCENT_FROM, alpha), false);
-        }
-
-        public boolean mouseClicked(double mouseX, double mouseY, int button) {
-            int ix = Math.round(x);
-            int iy = Math.round(y);
-            int panelHeight = PANEL_HEADER_HEIGHT + visibleContent() + 8;
-
-            if (RenderUtil.inside(mouseX, mouseY, ix, iy, PANEL_WIDTH, PANEL_HEADER_HEIGHT)) {
+            if (RenderUtil.inside(mx, my, ix, iy, width, HEADER)) {
                 if (button == 0) {
                     dragging = true;
-                    dragOffsetX = (float) (mouseX - x);
-                    dragOffsetY = (float) (mouseY - y);
-                    RenderUtil.spawnRipple((int) mouseX, (int) mouseY, category.tint(), 60);
+                    dragOffsetX = (float) (mx - x);
+                    dragOffsetY = (float) (my - y);
+                    RenderUtil.spawnRipple((int) mx, (int) my, category.tint(), 60);
                     return true;
-                }
-                if (button == 1) {
+                } else if (button == 1) {
                     expanded = !expanded;
                     if (!expanded) expandedModule = null;
-                    RenderUtil.spawnRipple(ix + PANEL_WIDTH / 2, iy + PANEL_HEADER_HEIGHT / 2,
-                            category.tint(), 40);
                     return true;
                 }
             }
 
-            if (expanded && mouseX >= ix && mouseX < ix + PANEL_WIDTH
-                    && mouseY >= iy + PANEL_HEADER_HEIGHT && mouseY < iy + panelHeight) {
-                int moduleY = iy + PANEL_HEADER_HEIGHT - Math.round(scroll);
-                for (Module module : modules) {
-                    if (mouseY >= moduleY && mouseY < moduleY + MODULE_HEIGHT) {
+            if (expanded && mx >= ix && mx < ix + width && my >= iy + HEADER && my < iy + panelH) {
+                int moduleY = iy + HEADER - Math.round(scroll);
+                for (Module m : visibleModules) {
+                    if (my >= moduleY && my < moduleY + ROW) {
                         if (button == 0) {
-                            module.toggle();
-                            RenderUtil.spawnRipple((int) mouseX, (int) mouseY,
-                                    module.isEnabled() ? Palette.ACCENT_FROM : Palette.TEXT_DIM, 30);
+                            m.setEnabled(!m.isEnabled());
+                            RenderUtil.spawnRipple((int) mx, (int) my,
+                                    m.isEnabled() ? ThemeManager.current().accentFrom : ThemeManager.current().textDim, 30);
                             return true;
-                        }
-                        if (button == 1 && !module.getSettings().isEmpty()) {
-                            expandedModule = (expandedModule == module) ? null : module;
+                        } else if (button == 1 && !m.getSettings().isEmpty()) {
+                            expandedModule = (expandedModule == m) ? null : m;
                             expandedModuleProgress = 0;
                             return true;
                         }
                     }
-                    moduleY += MODULE_HEIGHT;
-                    if (expandedModule == module) {
-                        moduleY += module.getSettings().size() * SETTING_HEIGHT + 8;
+                    moduleY += ROW;
+                    if (expandedModule == m && !m.getSettings().isEmpty()) {
+                        moduleY += m.getSettings().size() * SETTING_ROW + 8;
                     }
                 }
 
                 if (expandedModule != null) {
-                    int settingY = iy + PANEL_HEADER_HEIGHT - Math.round(scroll);
-                    for (Module module : modules) {
-                        settingY += MODULE_HEIGHT;
-                        if (expandedModule == module) {
-                            settingY += 3;
-                            for (Setting setting : module.getSettings()) {
-                                if (mouseY >= settingY && mouseY < settingY + SETTING_HEIGHT - 2) {
-                                    handleSettingClick(setting, ix + 10, settingY,
-                                            PANEL_WIDTH - 20, mouseX, mouseY, button);
+                    int moduleY2 = iy + HEADER - Math.round(scroll);
+                    for (Module m : visibleModules) {
+                        moduleY2 += ROW;
+                        if (m == expandedModule) {
+                            int sy = moduleY2 + 5;
+                            for (Setting s : expandedModule.getSettings()) {
+                                if (my >= sy && my < sy + SETTING_ROW) {
+                                    handleSettingClick(s, ix + 12, sy, width - 24, mx, my, button);
                                     return true;
                                 }
-                                settingY += SETTING_HEIGHT;
+                                sy += SETTING_ROW;
                             }
                             break;
                         }
@@ -474,46 +672,59 @@ public class ClickGuiScreen extends Screen {
             return false;
         }
 
-        private void handleSettingClick(Setting setting, int x, int y, int width,
-                                        double mouseX, double mouseY, int button) {
-            if (setting instanceof BooleanSetting bs) {
-                if (mouseX >= x + width - 26) bs.toggle();
-            } else if (setting instanceof NumberSetting ns) {
-                if (mouseY >= y + 11 && mouseY < y + 16) {
-                    float fraction = (float) ((mouseX - (x + 4)) / (width - 8.0F));
-                    fraction = MathHelper.clamp(fraction, 0.0F, 1.0F);
-                    ns.setFraction(fraction);
+        private void handleSettingClick(Setting s, int x, int y, int w,
+                                        double mx, double my, int button) {
+            if (s instanceof BooleanSetting bs) {
+                if (mx >= x + w - 26) {
+                    bs.toggle();
+                    RenderUtil.spawnRipple((int) mx, (int) my, ThemeManager.current().accentFrom, 20);
                 }
-            } else if (setting instanceof ModeSetting ms) {
+            } else if (s instanceof NumberSetting ns) {
+                if (my >= y + 11 && my < y + 16) {
+                    float frac = (float) ((mx - (x + 4)) / (w - 8.0f));
+                    frac = MathHelper.clamp(frac, 0.0F, 1.0F);
+                    ns.setFraction(frac);
+                }
+            } else if (s instanceof ModeSetting ms) {
                 ms.cycle(button == 0 ? 1 : -1);
+                RenderUtil.spawnRipple((int) mx, (int) my, ThemeManager.current().accentFrom, 20);
             }
         }
 
-        public void mouseReleased() {
-            dragging = false;
-        }
+        void mouseReleased() { dragging = false; }
 
-        public boolean mouseDragged(double mouseX, double mouseY, double deltaX, double deltaY) {
+        boolean mouseDragged(double mx, double my) {
             if (dragging) {
-                targetX = (float) (mouseX - dragOffsetX);
-                targetY = (float) (mouseY - dragOffsetY);
+                targetX = (float) (mx - dragOffsetX);
+                targetY = (float) (my - dragOffsetY);
                 return true;
             }
             return false;
         }
 
-        public boolean mouseScrolled(double mouseX, double mouseY, double amount) {
-            int ix = Math.round(x);
-            int iy = Math.round(y);
-            int panelHeight = PANEL_HEADER_HEIGHT + visibleContent() + 8;
-
-            if (!RenderUtil.inside(mouseX, mouseY, ix, iy, PANEL_WIDTH, panelHeight)) return false;
-            int totalContent = contentHeight();
+        boolean mouseScrolled(double mx, double my, double amount) {
+            int ix = Math.round(x), iy = Math.round(y);
+            int panelH = HEADER + (expanded ? visibleContent() : 0) + 6;
+            if (!RenderUtil.inside(mx, my, ix, iy, width, panelH)) return false;
+            int total = contentHeight();
             int visible = visibleContent();
-            if (totalContent <= visible) return false;
-            float maxScroll = totalContent - visible;
-            targetScroll = MathHelper.clamp(targetScroll - (float) amount * 20.0F, 0.0F, maxScroll);
+            if (total <= visible) return false;
+            float max = total - visible;
+            targetScroll = MathHelper.clamp(targetScroll - (float) amount * 20f, 0.0F, max);
             return true;
+        }
+
+        void applyFilter(String query) {
+            visibleModules.clear();
+            if (query == null || query.isEmpty()) {
+                visibleModules.addAll(allModules);
+            } else {
+                for (Module m : allModules) {
+                    if (m.getName().toLowerCase().contains(query) || m.getId().toLowerCase().contains(query)) {
+                        visibleModules.add(m);
+                    }
+                }
+            }
         }
     }
 }

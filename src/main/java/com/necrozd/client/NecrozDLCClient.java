@@ -4,14 +4,16 @@ import com.necrozd.client.command.CommandManager;
 import com.necrozd.client.command.Commands;
 import com.necrozd.client.core.ClientPreferences;
 import com.necrozd.client.core.ConfigManager;
+import com.necrozd.client.core.Module;
 import com.necrozd.client.core.ModuleManager;
 import com.necrozd.client.gui.ClickGuiScreen;
-import com.necrozd.client.gui.HudEditorScreen;
-import com.necrozd.client.gui.NecrozBaseScreen;
 import com.necrozd.client.gui.NecrozTitleScreen;
+import com.necrozd.client.gui.theme.ThemeManager;
 import com.necrozd.client.modules.combat.AimAssistModule;
+import com.necrozd.client.modules.combat.KillAura;
 import com.necrozd.client.modules.combat.NeuroAuraModule;
 import com.necrozd.client.modules.combat.TriggerBotModule;
+import com.necrozd.client.modules.hud.ArrayListModule;
 import com.necrozd.client.modules.hud.HudModule;
 import com.necrozd.client.modules.misc.OptimizationModule;
 import com.necrozd.client.modules.movement.AirStuckModule;
@@ -77,10 +79,14 @@ public final class NecrozDLCClient implements ClientModInitializer {
         String version = getVersion();
 
         registerBuiltInModules();
+
         ConfigManager.load(MODULES);
         ClientPreferences.get().load();
         SocialManager.load();
+        ThemeManager.load();
+
         IntegrityVerifier.initialize();
+
         Commands.registerAll();
 
         EspRenderer.register();
@@ -90,29 +96,34 @@ public final class NecrozDLCClient implements ClientModInitializer {
         guiKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.necrozd.gui", InputUtil.Type.KEYSYM,
                 GLFW.GLFW_KEY_RIGHT_SHIFT, "key.categories.necrozd"));
+
         hudKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.necrozd.hud", InputUtil.Type.KEYSYM,
                 GLFW.GLFW_KEY_RIGHT_ALT, "key.categories.necrozd"));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            if (client.currentScreen != null && client.currentScreen.getClass() == TitleScreen.class) {
+            if (client.currentScreen != null
+                    && client.currentScreen.getClass() == TitleScreen.class) {
                 client.setScreen(new NecrozTitleScreen());
             }
+
             while (guiKey.wasPressed()) {
-                if (client.currentScreen instanceof NecrozBaseScreen) {
+                if (client.currentScreen instanceof ClickGuiScreen) {
                     client.setScreen(null);
                 } else {
                     client.setScreen(new ClickGuiScreen());
                 }
             }
+
             while (hudKey.wasPressed()) {
-                if (client.currentScreen instanceof HudEditorScreen) {
-                    client.setScreen(null);
-                } else if (client.player != null) {
-                    client.setScreen(new HudEditorScreen());
+                Module hud = MODULES.byId("hud");
+                if (hud != null) {
+                    hud.setEnabled(!hud.isEnabled());
                 }
             }
+
             MODULES.tickAll(client);
+
             ConfigManager.flush(false);
             ClientPreferences.get().flush(false);
         });
@@ -120,12 +131,14 @@ public final class NecrozDLCClient implements ClientModInitializer {
         HudRenderCallback.EVENT.register((context, tickCounter) -> {
             PerfSampler.INSTANCE.onFrame();
             MinecraftClient client = MinecraftClient.getInstance();
-            if (!(client.currentScreen instanceof HudEditorScreen)) {
+
+            if (!(client.currentScreen instanceof ClickGuiScreen)) {
                 MODULES.renderAll(context, tickCounter);
             }
-            if (!(client.currentScreen instanceof NecrozBaseScreen)) {
-                Notifications.render(context, context.getScaledWindowWidth(), context.getScaledWindowHeight());
-            }
+
+            Notifications.render(context,
+                    context.getScaledWindowWidth(),
+                    context.getScaledWindowHeight());
         });
 
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
@@ -139,25 +152,38 @@ public final class NecrozDLCClient implements ClientModInitializer {
     }
 
     private void registerBuiltInModules() {
-        MODULES.register(new HudModule());
-        MODULES.register(new AutoSprintModule());
-        MODULES.register(new AirStuckModule());
-        MODULES.register(new SpeedModule());
-        MODULES.register(new FlyModule());
-        MODULES.register(new VelocityModule());
-        MODULES.register(new NoPushModule());
-        MODULES.register(new FovChangerModule());
-        MODULES.register(new AutoToolModule());
-        MODULES.register(new ChestStealerModule());
-        MODULES.register(new FastPlaceModule());
-        MODULES.register(new FullbrightModule());
-        MODULES.register(new NoHurtCamModule());
-        MODULES.register(new EspModule());
-        MODULES.register(new FreecamModule());
-        MODULES.register(new NeuroAuraModule());
-        MODULES.register(new AimAssistModule());
-        MODULES.register(new TriggerBotModule());
-        MODULES.register(new OptimizationModule());
+        // HUD
+        MODULES.register(new com.necrozd.client.modules.hud.HudModule());
         MODULES.register(new com.necrozd.client.modules.hud.ArrayListModule());
+
+        // Combat
+        MODULES.register(new com.necrozd.client.modules.combat.NoFriendDamageModule());
+        MODULES.register(new com.necrozd.client.modules.combat.KillAura());
+        MODULES.register(new com.necrozd.client.modules.combat.NeuroAuraModule());
+        MODULES.register(new com.necrozd.client.modules.combat.AimAssistModule());
+        MODULES.register(new com.necrozd.client.modules.combat.TriggerBotModule());
+
+        // Movement
+        MODULES.register(new com.necrozd.client.modules.movement.AutoSprintModule());
+        MODULES.register(new com.necrozd.client.modules.movement.AirStuckModule());
+        MODULES.register(new com.necrozd.client.modules.movement.SpeedModule());
+        MODULES.register(new com.necrozd.client.modules.movement.FlyModule());
+        MODULES.register(new com.necrozd.client.modules.movement.VelocityModule());
+        MODULES.register(new com.necrozd.client.modules.movement.NoPushModule());
+
+        // Player
+        MODULES.register(new com.necrozd.client.modules.player.FovChangerModule());
+        MODULES.register(new com.necrozd.client.modules.player.AutoToolModule());
+        MODULES.register(new com.necrozd.client.modules.player.ChestStealerModule());
+        MODULES.register(new com.necrozd.client.modules.player.FastPlaceModule());
+        MODULES.register(new com.necrozd.client.modules.player.FreecamModule());
+
+        // Render
+        MODULES.register(new com.necrozd.client.modules.render.FullbrightModule());
+        MODULES.register(new com.necrozd.client.modules.render.NoHurtCamModule());
+        MODULES.register(new com.necrozd.client.modules.render.EspModule());
+
+        // Misc
+        MODULES.register(new com.necrozd.client.modules.misc.OptimizationModule());
     }
 }

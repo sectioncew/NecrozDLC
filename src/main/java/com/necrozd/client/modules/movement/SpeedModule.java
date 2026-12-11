@@ -10,7 +10,7 @@ import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.util.math.Vec3d;
 
-public class SpeedModule extends Module {
+public final class SpeedModule extends Module {
 
     private final ModeSetting mode = add(new ModeSetting(
             "mode", "Mode", "Режим",
@@ -18,11 +18,11 @@ public class SpeedModule extends Module {
             "Метод ускорения.",
             0, "Vanilla", "BHop", "Strafe", "Low Hop"));
 
-    private final NumberSetting speed = add(NumberSetting.ofDouble(
+    private final NumberSetting speed = add(new NumberSetting(
             "speed", "Speed", "Скорость",
             "Speed multiplier.",
             "Множитель скорости.",
-            1.5, 0.5, 5.0, 0.1, "x"));
+            1.5, 0.5, 5.0, 0.1, false, "x"));
 
     private final BooleanSetting autoJump = add(new BooleanSetting(
             "auto_jump", "Auto Jump", "Автопрыжок",
@@ -48,8 +48,8 @@ public class SpeedModule extends Module {
 
     public SpeedModule() {
         super("speed", "Speed", "Скорость",
-                "Advanced movement speed boost",
-                "Продвинутое ускорение движения",
+                "Advanced movement speed boost.",
+                "Продвинутое ускорение движения.",
                 ModuleCategory.MOVEMENT, false);
     }
 
@@ -109,21 +109,22 @@ public class SpeedModule extends Module {
 
     private void applyStrafe(ClientPlayerEntity player, double speedValue, MinecraftClient client) {
         double forward = client.options.forwardKey.isPressed() ? 1.0 : 0.0;
-        double strafe = (client.options.leftKey.isPressed() ? 1.0 : 0.0) - (client.options.rightKey.isPressed() ? 1.0 : 0.0);
+        double strafe = (client.options.leftKey.isPressed() ? 1.0 : 0.0)
+                - (client.options.rightKey.isPressed() ? 1.0 : 0.0);
 
         if (forward == 0 && strafe == 0) return;
 
         float yaw = player.getYaw();
         double radians = Math.toRadians(yaw);
 
-        double speed = 0.2873 * speedValue;
-        double mx = -Math.sin(radians) * speed;
-        double mz = Math.cos(radians) * speed;
+        double spd = 0.2873 * speedValue;
+        double mx = -Math.sin(radians) * spd;
+        double mz = Math.cos(radians) * spd;
 
         if (strafe != 0) {
             double strafeRadians = Math.toRadians(yaw + (strafe > 0 ? -90 : 90));
-            mx += -Math.sin(strafeRadians) * speed * 0.5;
-            mz += Math.cos(strafeRadians) * speed * 0.5;
+            mx += -Math.sin(strafeRadians) * spd * 0.5;
+            mz += Math.cos(strafeRadians) * spd * 0.5;
         }
 
         Vec3d velocity = player.getVelocity();
@@ -147,11 +148,10 @@ public class SpeedModule extends Module {
     }
 
     @Override
-    public void onDisable() {
+    protected void onDisable() {
         jumpTicks = 0;
     }
 
-    @Override
     public String getDisplayInfo() {
         return mode.get();
     }

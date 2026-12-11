@@ -1,83 +1,125 @@
 package com.necrozd.client.gui;
 
-import com.necrozd.client.core.Lang;
-
+/**
+ * Legacy theme enum — используется старыми компонентами (Gui, NecrozScreen,
+ * ModuleSettingsScreen, HudDraw, Notifications, PerfSampler).
+ * Новая система тем находится в com.necrozd.client.gui.theme.Theme.
+ */
 public enum Theme {
+    EMERALD("Emerald", 0xFF8DEB9D, 0xE911171B, 0xF0182228),
+    VIOLET("Violet",  0xFFB69CFF, 0xE912101B, 0xF01D1928),
+    OCEAN("Ocean",   0xFF67C9F5, 0xE910171F, 0xF0182530),
+    AMBER("Amber",   0xFFFFC46B, 0xE91A1510, 0xF0252018),
+    CRIMSON("Crimson", 0xFFFF7185, 0xE9181015, 0xF022171E),
+    ICE("Ice",       0xFF9BE7E5, 0xE910181B, 0xF0182528);
 
-    MIDNIGHT("Midnight", "Полночь",
-            0xFF8B5CF6, 0xFF6D28D9, 0xF214121C, 0xF20B0A12, 0xFF2A2440),
-    CRIMSON("Crimson", "Багровый",
-            0xFFFF4D6D, 0xFFBE123C, 0xF21A1013, 0xF20E080A, 0xFF3A2226),
-    AQUA("Aqua", "Аква",
-            0xFF22D3EE, 0xFF0E7490, 0xF20E1A1E, 0xF2081014, 0xFF1E3A44),
-    EMERALD("Emerald", "Изумруд",
-            0xFF34D399, 0xFF047857, 0xF20E1A15, 0xF208120C, 0xFF1E3A30),
-    AMBER("Amber", "Янтарь",
-            0xFFFBBF24, 0xFFB45309, 0xF21A160E, 0xF20F0C06, 0xFF3A3020),
-    MONO("Mono", "Моно",
-            0xFFE5E7EB, 0xFF9CA3AF, 0xF216161A, 0xF20C0C10, 0xFF2E2E36);
-
-    public static final int TEXT = 0xFFF5F5F7;
-    public static final int TEXT_DIM = 0xFFA1A1AA;
+    // ===== Статические константы (Theme.TEXT и т.д.) =====
+    public static final int TEXT = 0xFFF0F0F8;
+    public static final int TEXT_DIM = 0xFFA0A0B0;
+    public static final int TEXT_FAINT = 0xFF606070;
     public static final int GOOD = 0xFF4ADE80;
     public static final int WARN = 0xFFFACC15;
     public static final int BAD = 0xFFF87171;
+    public static final int BORDER = 0xFF2A2A3F;
+    public static final int BORDER_HI = 0xFF3A3A5F;
+    public static final int GRAPHITE = 0xFF1A1A2E;
+    public static final int SILVER = 0xFFC0C0D0;
+    public static final int STEEL = 0xFF6E6E7C;
+    public static final int VOID = 0xFF000000;
+    public static final int PLATE = 0xFF1A1A24;
+    public static final int PANEL_BG = 0xFF14141C;
+    public static final int TRACK = 0xFF2A2A3F;
+    public static final int ROW_BG = 0xFF14141C;
 
-    private final String en;
-    private final String ru;
-    private final int accent;
-    private final int accentDim;
-    private final int panelTop;
-    private final int panelBottom;
-    private final int border;
+    private final String label;
+    public final int accentColor;
+    public final int background;
+    public final int panel;
 
-    Theme(String en, String ru, int accent, int accentDim, int panelTop, int panelBottom, int border) {
-        this.en = en;
-        this.ru = ru;
-        this.accent = accent;
-        this.accentDim = accentDim;
-        this.panelTop = panelTop;
-        this.panelBottom = panelBottom;
-        this.border = border;
+    Theme(String label, int accentColor, int background, int panel) {
+        this.label = label;
+        this.accentColor = accentColor;
+        this.background = background;
+        this.panel = panel;
     }
 
+    // ===== Instance accessors =====
+
+    /** Человекочитаемое имя темы. */
     public String label() {
-        return Lang.get(en, ru);
+        return label;
     }
 
+    /** Основной акцентный цвет. */
     public int accent() {
-        return accent;
+        return accentColor;
     }
 
+    /** Приглушённый акцент (для градиентов и второстепенных элементов). */
     public int accentDim() {
-        return accentDim;
+        return blend(accentColor, 0xFF0A0A12, 0.55f);
     }
 
+    /** Цвет фона экрана. */
+    public int background() {
+        return background;
+    }
+
+    /** Базовый цвет панели. */
+    public int panel() {
+        return panel;
+    }
+
+    /** Верхняя часть градиента панели (чуть светлее). */
     public int panelTop() {
-        return panelTop;
+        int c = blend(panel, 0xFFFFFFFF, 0.06f);
+        return (panel & 0xFF000000) | (c & 0x00FFFFFF);
     }
 
+    /** Нижняя часть градиента панели (чуть темнее). */
     public int panelBottom() {
-        return panelBottom;
+        int c = blend(panel, 0xFF000000, 0.22f);
+        return (panel & 0xFF000000) | (c & 0x00FFFFFF);
     }
 
+    /** Цвет границы панели ( непрозрачный, HudDraw сам применит alpha). */
     public int border() {
-        return border;
+        int c = blend(panel, 0xFFFFFFFF, 0.16f);
+        return 0xFF000000 | (c & 0x00FFFFFF);
     }
 
-    public Theme next() {
-        Theme[] values = values();
-        return values[(ordinal() + 1) % values.length];
+    /** Градиент акцента к белому (для нового кода). */
+    public int accent(float t) {
+        return blend(accentColor, TEXT, Math.max(0f, Math.min(1f, t)));
     }
 
-    public static Theme byName(String name) {
-        if (name != null) {
-            for (Theme theme : values()) {
-                if (theme.name().equalsIgnoreCase(name.trim())) {
-                    return theme;
-                }
-            }
+    // ===== Convenience instance accessors к статическим константам =====
+    public int text() { return TEXT; }
+    public int textDim() { return TEXT_DIM; }
+    public int textFaint() { return TEXT_FAINT; }
+    public int good() { return GOOD; }
+    public int warn() { return WARN; }
+    public int bad() { return BAD; }
+
+    // ===== Утилиты =====
+
+    /** ARGB-интерполяция между двумя цветами. */
+    private static int blend(int a, int b, float t) {
+        float k = Math.max(0f, Math.min(1f, t));
+        int aa = (a >>> 24) & 0xFF, ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF;
+        int ba = (b >>> 24) & 0xFF, br = (b >> 16) & 0xFF, bg = (b >> 8) & 0xFF, bb = b & 0xFF;
+        int na = Math.round(aa + (ba - aa) * k);
+        int nr = Math.round(ar + (br - ar) * k);
+        int ng = Math.round(ag + (bg - ag) * k);
+        int nb = Math.round(ab + (bb - ab) * k);
+        return (na << 24) | (nr << 16) | (ng << 8) | nb;
+    }
+
+    public static Theme byId(String id) {
+        if (id == null) return EMERALD;
+        for (Theme t : values()) {
+            if (t.name().equalsIgnoreCase(id) || t.label.equalsIgnoreCase(id)) return t;
         }
-        return MIDNIGHT;
+        return EMERALD;
     }
 }

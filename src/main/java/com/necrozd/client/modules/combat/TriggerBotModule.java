@@ -8,121 +8,84 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.mob.HostileEntity;
+import net.minecraft.entity.passive.PassiveEntity;
 import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.text.Text;
 import net.minecraft.util.Hand;
 import net.minecraft.util.hit.EntityHitResult;
 
 import java.util.Random;
 
-/**
- * Automatically attacks the entity the player is looking at.
- *
- * LIMITATIONS:
- * - Singleplayer and vanilla/fabric/quilt servers only.
- * - Respects the vanilla attack cooldown to avoid obvious bot behavior.
- * - Adds random delay variation for human-like timing.
- */
 public final class TriggerBotModule extends Module {
 
-    private final NumberSetting cps = add(NumberSetting.ofDouble(
+    private final NumberSetting cps = add(new NumberSetting(
             "cps", "CPS", "Ударов/сек",
-            "Maximum clicks per second (capped by vanilla cooldown).",
-            "Максимум кликов в секунду (ограничено ванильным кулдауном).",
-            12.0, 1.0, 20.0, 0.5, ""));
+            "Max clicks per second.", "Макс. ударов в секунду.",
+            12.0, 1.0, 20.0, 0.5, false, ""));
 
-    private final NumberSetting range = add(NumberSetting.ofDouble(
+    private final NumberSetting range = add(new NumberSetting(
             "range", "Range", "Дистанция",
-            "Maximum attack distance in blocks.",
-            "Максимальная дистанция атаки в блоках.",
-            4.0, 1.0, 6.0, 0.1, "m"));
+            "Max attack distance.", "Макс. дистанция атаки.",
+            4.0, 1.0, 6.0, 0.1, false, "m"));
 
     private final BooleanSetting players = add(new BooleanSetting(
-            "players", "Attack players", "Атаковать игроков",
-            "Attack player entities.",
-            "Атаковать игроков.", false));
+            "players", "Attack Players", "Игроки",
+            "Attack players.", "Атаковать игроков.", false));
 
     private final BooleanSetting monsters = add(new BooleanSetting(
-            "monsters", "Attack monsters", "Атаковать монстров",
-            "Attack hostile mobs.",
-            "Атаковать враждебных мобов.", true));
+            "monsters", "Attack Monsters", "Монстры",
+            "Attack hostile mobs.", "Атаковать монстров.", true));
 
     private final BooleanSetting animals = add(new BooleanSetting(
-            "animals", "Attack animals", "Атаковать животных",
-            "Attack passive mobs.",
-            "Атаковать мирных мобов.", false));
+            "animals", "Attack Animals", "Животные",
+            "Attack passive mobs.", "Атаковать животных.", false));
 
     private final BooleanSetting requireCooldown = add(new BooleanSetting(
-            "cooldown", "Respect cooldown", "Учитывать кулдаун",
-            "Only attack when vanilla attack cooldown is ready.",
-            "Атаковать только когда готов ванильный кулдаун.", true));
+            "cooldown", "Respect Cooldown", "Учитывать кулдаун",
+            "Only attack when cooldown ready.", "Атаковать только при готовом кулдауне.", true));
 
     private final BooleanSetting randomDelay = add(new BooleanSetting(
-            "random_delay", "Random delay", "Случайная задержка",
-            "Add random 50-150ms delay for human-like timing.",
-            "Добавлять случайную задержку 50-150мс для человеческого тайминга.", true));
+            "random_delay", "Random Delay", "Случайная задержка",
+            "Add human-like timing.", "Человеческий тайминг.", true));
 
     private final Random random = new Random();
-    private long lastAttackTime = 0L;
+    private long lastAttackTime = 0;
 
     public TriggerBotModule() {
-        super("trigger_bot", "Trigger Bot", "Триггер-бот",
-                "Automatically attacks the entity you are looking at.",
-                "Автоматически атакует сущность, на которую вы смотрите.",
+        super("trigger_bot", "Trigger Bot", "Триггер Бот",
+                "Auto-attack when looking at target.", "Авто-атака при взгляде на цель.",
                 ModuleCategory.COMBAT, false);
-    }
-
-    @Override
-    protected void onEnable() {
-        if (!isAllowedEnvironment()) {
-            setEnabled(false);
-            MinecraftClient client = MinecraftClient.getInstance();
-            if (client != null && client.player != null) {
-                client.player.sendMessage(
-                        Text.literal("§c[NECROZDLC] Trigger Bot disabled: server not allowed"), false);
-            }
-            return;
-        }
-        lastAttackTime = 0L;
     }
 
     @Override
     public void onTick(MinecraftClient client) {
         if (client.player == null || client.world == null || client.interactionManager == null) return;
 
-        if (!isAllowedEnvironment()) {
-            setEnabled(false);
-            client.player.sendMessage(
-                    Text.literal("§c[NECROZDLC] Trigger Bot disabled: server not allowed"), false);
-            return;
-        }
-
         if (!(client.crosshairTarget instanceof EntityHitResult hit)) return;
         Entity target = hit.getEntity();
         if (!(target instanceof LivingEntity living)) return;
         if (!living.isAlive()) return;
 
+        // NoFriendDamage — игнорируем друзей и стафф
+        if (NoFriendDamageModule.isProtected(target)) return;
+
         double dist = client.player.distanceTo(target);
         if (dist > range.get()) return;
-
         if (!isValidTarget(target)) return;
 
         if (requireCooldown.get() && client.player.getAttackCooldownProgress(0.0F) < 0.95F) return;
 
-        // Random delay.
         long now = System.currentTimeMillis();
         long minDelay;
         if (randomDelay.get()) {
             double baseCps = cps.get();
-            minDelay = (long) (1000.0D / baseCps);
-            minDelay += (long) (random.nextGaussian() * 30.0D);
+            minDelay = (long) (1000.0 / baseCps);
+            minDelay += (long) (random.nextGaussian() * 30.0);
             minDelay = Math.max(50L, minDelay);
         } else {
-            minDelay = (long) (1000.0D / cps.get());
+            minDelay = (long) (1000.0 / cps.get());
         }
         if (now - lastAttackTime < minDelay) return;
 
-        // Attack.
         client.interactionManager.attackEntity(client.player, target);
         client.player.swingHand(Hand.MAIN_HAND);
         lastAttackTime = now;
@@ -131,22 +94,7 @@ public final class TriggerBotModule extends Module {
     private boolean isValidTarget(Entity entity) {
         if (entity instanceof PlayerEntity) return players.get();
         if (entity instanceof HostileEntity) return monsters.get();
-        if (entity instanceof net.minecraft.entity.passive.PassiveEntity) return animals.get();
-        return false;
-    }
-
-    private boolean isAllowedEnvironment() {
-        MinecraftClient client = MinecraftClient.getInstance();
-        if (client == null) return false;
-        if (client.isInSingleplayer()) return true;
-        if (client.getNetworkHandler() != null && client.getNetworkHandler().getServerInfo() != null) {
-            String brand = client.getNetworkHandler().getServerInfo().version.getString();
-            if (brand != null) {
-                String b = brand.toLowerCase();
-                return b.contains("vanilla") || b.contains("fabric")
-                        || b.contains("quilt") || b.contains("1.");
-            }
-        }
+        if (entity instanceof PassiveEntity) return animals.get();
         return false;
     }
 }

@@ -3,12 +3,11 @@ package com.necrozd.client.modules.hud;
 import com.necrozd.client.NecrozDLCClient;
 import com.necrozd.client.core.BooleanSetting;
 import com.necrozd.client.core.ClientPreferences;
-import com.necrozd.client.core.ModeSetting;
 import com.necrozd.client.core.Module;
 import com.necrozd.client.core.ModuleCategory;
-import com.necrozd.client.core.NumberSetting;
-import com.necrozd.client.gui.Palette;
+import com.necrozd.client.core.ModeSetting;
 import com.necrozd.client.gui.RenderUtil;
+import com.necrozd.client.gui.theme.ThemeManager;
 import com.necrozd.client.util.HudDraw;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
@@ -20,186 +19,119 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Animated ArrayList HUD — displays enabled modules with smooth slide-in/slide-out
- * animations, gradient color coding by position, and premium glass background.
- */
 public final class ArrayListModule extends Module {
-
-    private final ModeSetting sortMode = add(new ModeSetting(
-            "sort", "Sort by", "Сортировка",
-            "How to sort modules in the list.",
-            "Как сортировать модули в списке.",
-            0, "Length", "Alphabet", "Category"));
 
     private final ModeSetting position = add(new ModeSetting(
             "position", "Position", "Позиция",
-            "Where to anchor the list.",
-            "Где разместить список.",
+            "Where to place the list", "Где размещать список",
             0, "TopRight", "TopLeft", "BottomRight", "BottomLeft"));
 
-    private final NumberSetting textSize = add(NumberSetting.ofInt(
-            "text_size", "Text size", "Размер текста",
-            "Height of each entry in pixels.",
-            "Высота каждой записи в пикселях.",
-            12, 8, 20, ""));
-
-    private final BooleanSetting showBackground = add(new BooleanSetting(
+    private final BooleanSetting background = add(new BooleanSetting(
             "background", "Background", "Фон",
-            "Draw glass panel behind the list.",
-            "Рисовать glass-панель позади списка.", false));
+            "Draw glass background", "Рисовать стеклянный фон", false));
 
-    private final BooleanSetting gradient = add(new BooleanSetting(
-            "gradient", "Rainbow gradient", "Радужный градиент",
-            "Color each entry with gradient based on position.",
-            "Красить каждую запись градиентом по позиции.", true));
+    private final BooleanSetting border = add(new BooleanSetting(
+            "border", "Accent Border", "Акцентная граница",
+            "Show accent color on side", "Показывать акцент сбоку", true));
 
-    private final BooleanSetting showBorders = add(new BooleanSetting(
-            "borders", "Side borders", "Боковые линии",
-            "Draw animated gradient borders on each entry.",
-            "Рисовать анимированные градиентные линии сбоку.", true));
-
-    // Animation state for each module
-    private final Map<String, Float> slideProgress = new HashMap<>();
-    private final Map<String, Long> lastEnabled = new HashMap<>();
+    private final Map<String, Float> slideIn = new HashMap<>();
 
     public ArrayListModule() {
         super("array_list", "ArrayList", "Список модулей",
-                "Animated list of enabled modules with smooth transitions.",
-                "Анимированный список включённых модулей с плавными переходами.",
-                ModuleCategory.HUD, false);
+                "Animated module list", "Анимированный список модулей",
+                ModuleCategory.HUD, true);
     }
 
     @Override
-    public void onRender(DrawContext context, RenderTickCounter tickCounter) {
+    public void onRender(DrawContext ctx, RenderTickCounter tick) {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.world == null) return;
+        var theme = ThemeManager.current();
 
         List<Module> enabled = new ArrayList<>();
         for (Module m : NecrozDLCClient.MODULES.all()) {
-            if (m.isEnabled() && m != this) {
+            if (m.isEnabled() && m != this && !m.isHud()) {
                 enabled.add(m);
             }
         }
+        enabled.sort(Comparator.comparingInt(m -> -RenderUtil.width(m.getName())));
 
         // Update slide animations
-        long now = System.currentTimeMillis();
+        List<String> activeIds = new ArrayList<>();
         for (Module m : enabled) {
-            if (!lastEnabled.containsKey(m.getId())) {
-                lastEnabled.put(m.getId(), now);
-            }
-            slideProgress.put(m.getId(),
-                    RenderUtil.animate("al.slide." + m.getId(), 1.0F, 10.0F));
+            activeIds.add(m.getId());
+            Float cur = slideIn.getOrDefault(m.getId(), 0f);
+            slideIn.put(m.getId(), RenderUtil.approach(cur, 1f, RenderUtil.getDeltaSeconds(), 10f));
         }
-        // Clean up disabled modules with slide-out animation
-        List<String> toRemove = new ArrayList<>();
-        for (String id : slideProgress.keySet()) {
-            boolean found = false;
-            for (Module m : enabled) {
-                if (m.getId().equals(id)) { found = true; break; }
-            }
-            if (!found) {
-                float v = RenderUtil.animate("al.slide." + id, 0.0F, 14.0F);
-                slideProgress.put(id, v);
-                if (v <= 0.01F) toRemove.add(id);
-            }
-        }
-        for (String id : toRemove) {
-            slideProgress.remove(id);
-            lastEnabled.remove(id);
-        }
+        slideIn.entrySet().removeIf(e -> {
+            if (activeIds.contains(e.getKey())) return false;
+            float cur = e.getValue();
+            float next = RenderUtil.approach(cur, 0f, RenderUtil.getDeltaSeconds(), 14f);
+            if (next <= 0.01f) return true;
+            e.setValue(next);
+            return false;
+        });
 
-        // Sort
-        switch (sortMode.get()) {
-            case "Length" -> enabled.sort(Comparator.comparingInt(
-                    m -> -RenderUtil.width(m.getName())));
-            case "Alphabet" -> enabled.sort(Comparator.comparing(Module::getName));
-            case "Category" -> enabled.sort(Comparator.comparing(m ->
-                    m.getCategory().name() + m.getName()));
-        }
+        int screenW = ctx.getScaledWindowWidth();
+        int screenH = ctx.getScaledWindowHeight();
+        ClientPreferences prefs = ClientPreferences.get();
 
-        // Add fading-out modules that aren't enabled but still animating
-        List<Module> allToRender = new ArrayList<>(enabled);
-        for (Module m : NecrozDLCClient.MODULES.all()) {
-            if (!m.isEnabled() && slideProgress.containsKey(m.getId())
-                    && slideProgress.get(m.getId()) > 0.01F) {
-                allToRender.add(m);
-            }
-        }
-
-        if (allToRender.isEmpty()) return;
-
-        int entryHeight = textSize.getInt();
-        int screenWidth = context.getScaledWindowWidth();
-        int screenHeight = context.getScaledWindowHeight();
-
-        // Compute dimensions
-        int maxWidth = 0;
-        for (Module m : allToRender) {
+        int lineHeight = 12;
+        int totalH = enabled.size() * lineHeight + 4;
+        int maxW = 100;
+        for (Module m : enabled) {
             int w = RenderUtil.width(m.getName()) + 12;
-            if (w > maxWidth) maxWidth = w;
+            if (w > maxW) maxW = w;
         }
-        int totalHeight = allToRender.size() * entryHeight;
 
-        // Anchor position
-        int anchorX, anchorY;
         String pos = position.get();
+        int anchorX, anchorY;
         switch (pos) {
-            case "TopLeft" -> { anchorX = 8; anchorY = 40; }
-            case "BottomRight" -> { anchorX = screenWidth - maxWidth - 8;
-                anchorY = screenHeight - totalHeight - 8; }
-            case "BottomLeft" -> { anchorX = 8;
-                anchorY = screenHeight - totalHeight - 8; }
-            default -> { anchorX = screenWidth - maxWidth - 8; anchorY = 40; }
+            case "TopLeft" -> { anchorX = 6; anchorY = 50; }
+            case "BottomRight" -> { anchorX = screenW - maxW - 6; anchorY = screenH - totalH - 6; }
+            case "BottomLeft" -> { anchorX = 6; anchorY = screenH - totalH - 6; }
+            default -> { anchorX = screenW - maxW - 6; anchorY = 50; }
         }
 
-        // Render
-        boolean isRight = pos.equals("TopRight") || pos.equals("BottomRight");
+        boolean rightAligned = pos.equals("TopRight") || pos.equals("BottomRight");
 
-        for (int i = 0; i < allToRender.size(); i++) {
-            Module m = allToRender.get(i);
-            Float slide = slideProgress.get(m.getId());
-            if (slide == null || slide < 0.01F) continue;
+        if (background.get() && !enabled.isEmpty()) {
+            RenderUtil.glassPanel(ctx, anchorX - 2, anchorY - 2, maxW + 4, totalH + 4, 4, 200);
+        }
+
+        int i = 0;
+        int colorIndex = 0;
+        for (Module m : enabled) {
+            float slide = slideIn.getOrDefault(m.getId(), 0f);
+            if (slide < 0.01f) { i++; colorIndex++; continue; }
 
             float eased = RenderUtil.easeOutCubic(slide);
-            int textWidth = RenderUtil.width(m.getName());
-            int entryWidth = textWidth + 12;
+            int textW = RenderUtil.width(m.getName());
+            int entryW = textW + 12;
+            int offsetY = (int) ((1 - eased) * (rightAligned ? entryW : -entryW));
 
-            int offsetX = Math.round((1.0F - eased) * (isRight ? entryWidth : -entryWidth));
-            int x = anchorX + offsetX;
-            int y = anchorY + i * entryHeight;
+            int ex = rightAligned ? anchorX + maxW - entryW : anchorX;
+            int ey = anchorY + i * lineHeight;
+            ex += offsetY;
 
-            int alpha = Math.round(eased * 255.0F);
+            int alpha = (int) (eased * 255);
 
-            // Background panel
-            if (showBackground.get()) {
-                RenderUtil.glass(context, x - 2, y - 1, entryWidth + 4, entryHeight, 3);
+            // Gradient color based on theme
+            float t = enabled.size() <= 1 ? 0.5f : (colorIndex / (float) (enabled.size() - 1));
+            int color = theme.accent(t);
+
+            if (border.get()) {
+                int barX = rightAligned ? ex + entryW - 2 : ex;
+                ctx.fill(barX, ey + 1, barX + 2, ey + lineHeight - 1,
+                        RenderUtil.withAlpha(color, alpha));
             }
 
-            // Text color (gradient or plain)
-            int color;
-            if (gradient.get()) {
-                float t = allToRender.size() <= 1 ? 0.5F : i / (float) (allToRender.size() - 1);
-                color = RenderUtil.accent(t);
-            } else {
-                color = Palette.ACCENT_FROM;
-            }
-            int finalColor = RenderUtil.withAlpha(color, alpha);
+            int textX = rightAligned ? ex + entryW - textW - 4 : ex + 6;
+            RenderUtil.text(ctx, m.getName(), textX, ey + 2,
+                    RenderUtil.withAlpha(color, alpha), false);
 
-            // Border accent
-            if (showBorders.get()) {
-                int borderX = isRight ? x + entryWidth - 2 : x;
-                context.fillGradient(borderX, y, borderX + 2, y + entryHeight,
-                        RenderUtil.withAlpha(color, alpha),
-                        RenderUtil.withAlpha(RenderUtil.accent(
-                                allToRender.size() <= 1 ? 0.5F
-                                        : (i + 1) / (float) allToRender.size()), alpha));
-            }
-
-            // Module name
-            int textX = isRight ? x + entryWidth - textWidth - 6 : x + 6;
-            RenderUtil.text(context, m.getName(), textX, y + (entryHeight - 8) / 2,
-                    finalColor, false);
+            i++;
+            colorIndex++;
         }
     }
 }
